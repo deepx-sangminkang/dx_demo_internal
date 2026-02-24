@@ -1,0 +1,15 @@
+[submodule "dx_clip_demo"]
+	path = dx_clip_demo
+	url = ../dx_clip_demo.git
+	branch = main
+	ignore = dirty
+[submodule "dx_yolo11seg_4ch_demo"]
+	path = dx_yolo11seg_4ch_demo
+	url = ../dx_demo_atd.git
+	branch = ces26_yolo11_seg_4ch
+	ignore = dirty
+[submodule "dx_yolo26_4ch_demo"]
+	path = dx_yolo26_4ch_demo
+	url = ../dx_demo_atd.git
+	branch = yolo26
+	ignore = dirty
