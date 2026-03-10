@@ -35,15 +35,17 @@ void help()
 cv::Mat get_noise_image(cv::Mat src, double _mean, double _std)
 {
     cv::Mat add_weight;
-    cv::Mat dst; 
-    cv::Mat gaussian_noise = cv::Mat(src.size(),CV_16SC3);
+    cv::Mat dst;
+    int ch = src.channels();
+    int type16s = CV_MAKETYPE(CV_16S, ch);
+    cv::Mat gaussian_noise = cv::Mat(src.size(), type16s);
 
     cv::randn(gaussian_noise, cv::Scalar::all(_mean), cv::Scalar::all(_std));
 
-    src.convertTo(add_weight,CV_16SC3);
+    src.convertTo(add_weight, type16s);
     addWeighted(add_weight, 1.0, gaussian_noise, 1.0, 0.0, add_weight);
     add_weight.convertTo(dst, src.type());
-    
+
     return dst;
 }
 
@@ -98,7 +100,11 @@ DXRT_TRY_CATCH_BEGIN
     input_w = input_shape[2], input_h = input_shape[1];
     
     int div = input_w / 2;
-    auto pitch = ie.GetOutputs().front().shape().back();
+    int input_c = (int)input_shape[3]; // input is NHWC: [1,H,W,C]
+    auto out_shape = ie.GetOutputs().front().shape();
+    // Determine if output is NCHW [1,C,H,W] or NHWC [1,H,W,C]
+    bool is_nchw = (out_shape.size() == 4 && out_shape[1] <= 4 && out_shape[3] > 4);
+    int out_c = is_nchw ? (int)out_shape[1] : (int)out_shape[3];
     
     cv::namedWindow(DISPLAY_WINDOW_NAME);
 
@@ -109,6 +115,8 @@ DXRT_TRY_CATCH_BEGIN
         cv::Mat output_frame = cv::Mat::zeros(input_h, input_w, CV_8UC3);
         cv::Mat view = cv::Mat::zeros(input_h, input_w, CV_8UC3);
         cv::resize(frame, frame, cv::Size(input_w, input_h), cv::INTER_LINEAR);
+        if (input_c == 1)
+            cv::cvtColor(frame, frame, cv::COLOR_BGR2GRAY);
 
         while(true)
         {
@@ -121,14 +129,24 @@ DXRT_TRY_CATCH_BEGIN
             {
                 for (int x = 0; x < input_w; x++)
                 {
-                    for (int c = 0; c < 3; c++)
+                    for (int c = 0; c < out_c; c++)
                     {
-                        float value = data[(y * input_w + x) * pitch + c] * 255.f;
-                        if (value < 0.f)
-                            value = 0.f;
-                        else if (value > 255.f)
-                            value = 255.f;
-                        output_frame.data[(y * input_w + x) * 3 + c] = (uint8_t)value;
+                        int idx = is_nchw ? (c * input_h * input_w + y * input_w + x)
+                                         : ((y * input_w + x) * out_c + c);
+                        float value = data[idx] * 255.f;
+                        if (value < 0.f) value = 0.f;
+                        else if (value > 255.f) value = 255.f;
+                        uint8_t v = (uint8_t)value;
+                        if (out_c == 1)
+                        {
+                            output_frame.data[(y * input_w + x) * 3 + 0] = v;
+                            output_frame.data[(y * input_w + x) * 3 + 1] = v;
+                            output_frame.data[(y * input_w + x) * 3 + 2] = v;
+                        }
+                        else
+                        {
+                            output_frame.data[(y * input_w + x) * 3 + c] = v;
+                        }
                     }
                 }
             }
@@ -136,12 +154,21 @@ DXRT_TRY_CATCH_BEGIN
             int64_t t = profiler.Get("all");
             std::cout << 
             "======================================" << std::endl <<
-            " processing time = " << t/1000 << "ms" <<
-            ", FPS = " << round((1000000/t) * 100)/100 << std::endl;
+            " processing time = " << t/1000 << "ms";
+            if (t > 0)
+                std::cout << ", FPS = " << round((1000000.0/t) * 100)/100;
+            std::cout << std::endl;
             
             view = output_frame.clone();
             if(div > 0)
-                noised_frame(cv::Rect(0, 0, div, input_h)).copyTo(view(cv::Rect(0, 0, div, input_h)));
+            {
+                cv::Mat noised_view;
+                if (input_c == 1)
+                    cv::cvtColor(noised_frame, noised_view, cv::COLOR_GRAY2BGR);
+                else
+                    noised_view = noised_frame;
+                noised_view(cv::Rect(0, 0, div, input_h)).copyTo(view(cv::Rect(0, 0, div, input_h)));
+            }
 
             cv::line(view, cv::Point(div, 0), cv::Point(div, input_h), cv::Scalar(0, 0, 0), 2);
             
@@ -228,7 +255,9 @@ DXRT_TRY_CATCH_BEGIN
             }
             profiler.Start("all");
             cv::resize(frame, resized_fame, cv::Size(input_w, input_h), cv::INTER_LINEAR);
-            
+            if (input_c == 1)
+                cv::cvtColor(resized_fame, resized_fame, cv::COLOR_BGR2GRAY);
+
             noised_frame = get_noise_image(resized_fame, mean, std);
 
             auto outputs = ie.Run(noised_frame.data);
@@ -238,14 +267,24 @@ DXRT_TRY_CATCH_BEGIN
             {
                 for (int x = 0; x < input_w; x++)
                 {
-                    for (int c = 0; c < 3; c++)
+                    for (int c = 0; c < out_c; c++)
                     {
-                        float value = data[(y * input_w + x) * pitch + c] * 255.f;
-                        if (value < 0.f)
-                            value = 0.f;
-                        else if (value > 255.f)
-                            value = 255.f;
-                        output_frame.data[(y * input_w + x) * 3 + c] = (uint8_t)value;
+                        int idx = is_nchw ? (c * input_h * input_w + y * input_w + x)
+                                         : ((y * input_w + x) * out_c + c);
+                        float value = data[idx] * 255.f;
+                        if (value < 0.f) value = 0.f;
+                        else if (value > 255.f) value = 255.f;
+                        uint8_t v = (uint8_t)value;
+                        if (out_c == 1)
+                        {
+                            output_frame.data[(y * input_w + x) * 3 + 0] = v;
+                            output_frame.data[(y * input_w + x) * 3 + 1] = v;
+                            output_frame.data[(y * input_w + x) * 3 + 2] = v;
+                        }
+                        else
+                        {
+                            output_frame.data[(y * input_w + x) * 3 + c] = v;
+                        }
                     }
                 }
             }
@@ -253,12 +292,21 @@ DXRT_TRY_CATCH_BEGIN
             int64_t t = profiler.Get("all");
             std::cout << 
             "======================================" << std::endl <<
-            " processing time = " << t/1000 << "ms" <<
-            ", FPS = " << round((1000000/t) * 100)/100 << std::endl;
+            " processing time = " << t/1000 << "ms";
+            if (t > 0)
+                std::cout << ", FPS = " << round((1000000.0/t) * 100)/100;
+            std::cout << std::endl;
 
             view = output_frame.clone();
             if (div > 0)
-                noised_frame(cv::Rect(0, 0, div, input_h)).copyTo(view(cv::Rect(0, 0, div, input_h)));
+            {
+                cv::Mat noised_view;
+                if (input_c == 1)
+                    cv::cvtColor(noised_frame, noised_view, cv::COLOR_GRAY2BGR);
+                else
+                    noised_view = noised_frame;
+                noised_view(cv::Rect(0, 0, div, input_h)).copyTo(view(cv::Rect(0, 0, div, input_h)));
+            }
 
             cv::line(view, cv::Point(div, 0), cv::Point(div, input_h), cv::Scalar(0, 0, 0), 2);
 
