@@ -1,0 +1,64 @@
+cmake_minimum_required(VERSION 3.14)
+project(face_recognition_demo DESCRIPTION "DEEPX Face Recognition Demo")
+
+add_compile_definitions(PROJECT_ROOT_DIR="${CMAKE_SOURCE_DIR}")
+
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
+
+if(NOT "${CMAKE_HOST_SYSTEM_PROCESSOR}" STREQUAL "${CMAKE_SYSTEM_PROCESSOR}")
+    set(CROSS_COMPILE TRUE)
+else()
+    set(CROSS_COMPILE FALSE)
+endif()
+
+set(STD_FS_NO_LIB_NEEDED FALSE)
+if(CMAKE_CXX_STANDARD GREATER_EQUAL 17)
+    set(STD_FS_NO_LIB_NEEDED TRUE)
+endif()
+
+include(dxdemo.cfg)
+include(dxdemo.function)
+
+execute_process(
+    COMMAND gst-inspect-1.0 vaapidecodebin
+    RESULT_VARIABLE GST_VAAPI_FOUND
+    OUTPUT_QUIET ERROR_QUIET
+)
+if(GST_VAAPI_FOUND EQUAL 0)
+    add_definitions(-DUSE_VAAPI)
+endif()
+
+add_compile_options(-W -Wall -pthread -fstrict-volatile-bitfields -fPIC)
+if(ENABLE_DEBUG_INFO)
+    add_compile_options(-g -rdynamic)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
+add_dxrt_lib()
+add_opencv()
+
+add_executable(face_recognition_demo
+    ${CMAKE_SOURCE_DIR}/face_recognition_demo.cpp
+    ${CMAKE_SOURCE_DIR}/ssd.cpp
+    ${CMAKE_SOURCE_DIR}/nms.cpp
+    ${CMAKE_SOURCE_DIR}/bbox.cpp
+    ${CMAKE_SOURCE_DIR}/utils.cpp
+)
+
+if(STD_FS_NO_LIB_NEEDED)
+    set(STD_FS_LIB "")
+else()
+    set(STD_FS_LIB stdc++fs)
+endif()
+
+target_include_directories(face_recognition_demo PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/extern/
+    ${CMAKE_SOURCE_DIR}/lib/
+)
+target_link_libraries(face_recognition_demo ${link_libs} ${STD_FS_LIB})
+
+install(TARGETS face_recognition_demo DESTINATION bin)
