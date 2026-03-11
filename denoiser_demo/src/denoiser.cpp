@@ -151,13 +151,6 @@ DXRT_TRY_CATCH_BEGIN
                 }
             }
             profiler.End("all");
-            int64_t t = profiler.Get("all");
-            std::cout << 
-            "======================================" << std::endl <<
-            " processing time = " << t/1000 << "ms";
-            if (t > 0)
-                std::cout << ", FPS = " << round((1000000.0/t) * 100)/100;
-            std::cout << std::endl;
             
             view = output_frame.clone();
             if(div > 0)
@@ -177,7 +170,7 @@ DXRT_TRY_CATCH_BEGIN
 
             int key = cv::waitKey(INPUT_CAPTURE_PERIOD_MS);
             
-            if (key == 0x1B)
+            if (key == 0x1B || key == 'q' || key == 'Q')
             {
                 break;
             }
@@ -289,13 +282,6 @@ DXRT_TRY_CATCH_BEGIN
                 }
             }
             profiler.End("all");
-            int64_t t = profiler.Get("all");
-            std::cout << 
-            "======================================" << std::endl <<
-            " processing time = " << t/1000 << "ms";
-            if (t > 0)
-                std::cout << ", FPS = " << round((1000000.0/t) * 100)/100;
-            std::cout << std::endl;
 
             view = output_frame.clone();
             if (div > 0)
@@ -314,7 +300,7 @@ DXRT_TRY_CATCH_BEGIN
             
             int key = cv::waitKey(INPUT_CAPTURE_PERIOD_MS);
             
-            if (key == 0x1B)
+            if (key == 0x1B || key == 'q' || key == 'Q')
             {
                 break;
             }

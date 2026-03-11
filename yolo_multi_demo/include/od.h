@@ -13,7 +13,6 @@
 #include <dxrt/dxrt_api.h>
 #include <common/objects.hpp>
 #include <utils/videostream.hpp>
-#include <queue>
 
 class ObjectDetection
 {

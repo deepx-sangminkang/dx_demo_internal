@@ -47,7 +47,6 @@ set(DEMO_UTILS_SRC
     ${DEMO_UTILS_DIR}/nms.cpp
     ${DEMO_UTILS_DIR}/bbox.cpp
     ${DEMO_UTILS_DIR}/image.cpp
-    ${DEMO_UTILS_DIR}/segmentation.cpp
     ${DEMO_UTILS_DIR}/display.cpp
 )
 

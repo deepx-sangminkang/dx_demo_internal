@@ -4,13 +4,14 @@
 #include <opencv2/opencv.hpp>
 #include <common/objects.hpp>
 #include <utils/common_util.hpp>
-#include <dxrt/dxrt_api.h>
+#include "dxrt/dxrt_api.h"
 #include "color_table.hpp"
-#include <cstdio> 
 
 #if __riscv
 #include "v1/isp_eyenix.h"
 #endif
+
+using namespace std;
 
 
 typedef enum{
@@ -24,15 +25,15 @@ public:
     AppInputType _srcType;
     std::string _srcPath;
     int _preLoadNum;
-    dxdemo::common::Size _npuSize;
+    dxapp::common::Size _npuSize;
     AppInputFormat _npuColorFormat;        
-    dxdemo::common::Size _dstSize;
+    dxapp::common::Size _dstSize;
     std::shared_ptr<dxrt::InferenceEngine> _inferenceEngine;
     int _cam_fps;
     int _cam_width;
     int _cam_height;
 
-    dxdemo::common::Size _srcSize;
+    dxapp::common::Size _srcSize;
     int _tot_frame;
     int _cur_frame;
     
@@ -67,7 +68,7 @@ public:
     int _preGetCnt = 0;
     int _fillPadvalue;
     float _preprocRatio;
-    dxdemo::common::Size _resizeSize;
+    dxapp::common::Size _resizeSize;
     float _dw, _dh;
     int _top, _bottom, _left, _right;
 
@@ -77,9 +78,9 @@ public:
 //for Input Alignment
     bool _need_preproc = false;
     int _align_factor = 0;
-    std::vector<uint8_t> _imgBuffer;
+    vector<uint8_t> _imgBuffer;
 
-    VideoStream(AppInputType srcType, std::string srcPath, int preLoadNum, dxdemo::common::Size npuSize, AppInputFormat npuColorFormat, dxdemo::common::Size dstSize, std::shared_ptr<dxrt::InferenceEngine> inferenceEngine, int cam_fps = 30, int cam_width = 1280, int cam_height = 720)
+    VideoStream(AppInputType srcType, std::string srcPath, int preLoadNum, dxapp::common::Size npuSize, AppInputFormat npuColorFormat, dxapp::common::Size dstSize, std::shared_ptr<dxrt::InferenceEngine> inferenceEngine, int cam_fps = 30, int cam_width = 1280, int cam_height = 720)
             : _srcType(srcType), _srcPath(srcPath), _preLoadNum(preLoadNum), _npuSize(npuSize), _npuColorFormat(npuColorFormat), _dstSize(dstSize), _inferenceEngine(inferenceEngine), _cam_fps(cam_fps), _cam_width(cam_width), _cam_height(cam_height)
     {
     //Capture
@@ -97,7 +98,7 @@ public:
                 _srcMode = PRELOAD;
                 _preLoadNum = 1;
                 _frame = cv::Mat(_npuSize._height, _npuSize._width, CV_8UC3, cv::Scalar(0, 0, 0));
-                dxdemo::common::readBinary(srcPath, _frame.data);
+                dxapp::common::readBinary(srcPath, _frame.data);
                 _srcSize._width = _frame.cols;
                 _srcSize._height = _frame.rows;         
             break;
@@ -146,22 +147,23 @@ public:
             case CAMERA :
                 _srcMode = RUNTIME;
 
-                if (_srcPath.find("/dev/video") != std::string::npos)
+                if (_srcPath.find("/") != std::string::npos)
                 {
 #ifdef __linux__
 #ifdef USE_VAAPI
-                    bool opened = false;
-                    
-                    _gstCameraPipeline = "v4l2src device=" + _srcPath + " ! \
-                                        videoconvert ! videoscale ! \
-                                        video/x-raw,width=" + std::to_string(_cam_width) + ",height=" + std::to_string(_cam_height) + " ! \
+                    // _gstVideoPipeline = "filesrc location=" + _srcPath + " ! decodebin ! queue ! videoconvert ! appsink";
+                    _gstVideoPipeline = "filesrc location=" + _srcPath + " ! \
+                                        queue leaky=no max-size-buffers=30 max-size-bytes=0 max-size-time=0 ! \
+                                        qtdemux ! vaapidecodebin !  \
+                                        queue leaky=no max-size-buffers=5 max-size-bytes=0 max-size-time=0 ! \
+                                        videoconvert qos=false ! videoscale method=0 add-borders=false qos=false ! \
+                                        video/x-raw,width=" + std::to_string(640) + ",height=" + std::to_string(360) + ",pixel-aspect-ratio=1/1 ! \
+                                        queue leaky=no max-size-buffers=30 max-size-bytes=0 max-size-time=0 ! \
                                         appsink";
-                    _video.open(_gstCameraPipeline, cv::CAP_GSTREAMER);
-                    if(_video.isOpened()) {
-                        opened = true;
-                    }
+
+                    _video.open(_gstVideoPipeline, cv::CAP_GSTREAMER);
                     printf("=========================== \n");
-                    std::cout << "camera device gstCameraPipeline: " << _gstCameraPipeline << std::endl;
+                    std::cout << "video gstVidePipeline: " << _gstVideoPipeline << std::endl;
                     printf("=========================== \n");
 #else
                     _video.open(_srcPath);
@@ -175,20 +177,16 @@ public:
                 {
 #ifdef __linux__
 #ifdef USE_VAAPI
-
-                    _gstCameraPipeline = "v4l2src device=/dev/video" + _srcPath + " ! \
-                                        videoconvert ! videoscale ! \
-                                        video/x-raw,width=" + std::to_string(_cam_width) + ",height=" + std::to_string(_cam_height) + " ! \
-                                        appsink";
+                    _gstCameraPipeline = "v4l2src device=/dev/video0 ! videoconvert ! appsink";
                     printf("=========================== \n");
-                    std::cout << "camera device gstCameraPipeline: " << _gstCameraPipeline << std::endl;
+                    std::cout << "camera gstCameraPipeline: " << _gstCameraPipeline << std::endl;
                     printf("=========================== \n");
                     _video.open(_gstCameraPipeline, cv::CAP_GSTREAMER);
 #else
-                    _video.open(std::stoi(_srcPath), cv::CAP_V4L2);
+                    _video.open(stoi(_srcPath), cv::CAP_V4L2);
 #endif // USE_VAAPI
 #elif _WIN32
-                    _video.open(std::stoi(_srcPath));
+                    _video.open(stoi(_srcPath));
 #endif
                 }
                 _video.set(cv::CAP_PROP_FPS, _cam_fps);
@@ -268,7 +266,7 @@ public:
 
     //Preprocess 
         _preprocRatio = std::min((float)_npuSize._width/_srcSize._width, (float)_npuSize._height/_srcSize._height);
-        _resizeSize = dxdemo::common::Size((int)(_srcSize._width * _preprocRatio), (int)(_srcSize._height * _preprocRatio));
+        _resizeSize = dxapp::common::Size((int)(_srcSize._width * _preprocRatio), (int)(_srcSize._height * _preprocRatio));
         _dw = (_npuSize._width - _resizeSize._width) / 2.f;
         _dh = (_npuSize._height - _resizeSize._height) / 2.f;
 
@@ -286,14 +284,14 @@ public:
         }
 
     //Input Alignment
-        auto npu_input_length = _inferenceEngine->GetInputSize();
-        auto npu_input_shape = _inferenceEngine->GetInputs().front().shape();
+        auto npu_input_length = _inferenceEngine->input_size();
+        auto npu_input_shape = _inferenceEngine->inputs().front().shape();
         uint64_t factorize_shape = npu_input_shape[1] * npu_input_shape[1] * 3;
         if(factorize_shape != npu_input_length)
         {
             _need_preproc = true;
-            _imgBuffer = std::vector<uint8_t>(npu_input_length, 0);
-            _align_factor = dxdemo::common::get_align_factor(_npuSize._width * 3, 64);
+            _imgBuffer = vector<uint8_t>(npu_input_length, 0);
+            _align_factor = dxapp::common::get_align_factor(_npuSize._width * 3, 64);
         }
 
     //PreloadNum
@@ -416,6 +414,18 @@ public:
                 break;
         }
     };    
+    
+    void data_pre_processing(uint8_t* src, uint8_t* dst)
+    {
+        int copy_size = (int)(_npuSize._width * 3);
+        for(int y=0; y<_npuSize._height; ++y)
+        {
+            memcpy(&dst[y * (copy_size + _align_factor)],
+                &src[y * copy_size], 
+                copy_size
+                );
+        }
+    };
 
     bool Preprocess(void)
     {   
@@ -478,11 +488,24 @@ public:
                 {
                     return nullptr;
                 }
-                img = _preImg_runtime;
+                if(_need_preproc)
+                {
+                    data_pre_processing(_preImg_runtime.data, _imgBuffer.data());
+                    img.data = _imgBuffer.data();
+                }
+                else
+                    img = _preImg_runtime;
             }         
             else
             {
-                img = _preImg[_preGetCnt];
+                
+                if(_need_preproc)
+                {
+                    data_pre_processing(_preImg[_preGetCnt].data, _imgBuffer.data());
+                    img.data = _imgBuffer.data();
+                }
+                else
+                    img = _preImg[_preGetCnt];
                 _preGetCnt++;            
                 if(_preGetCnt>=_preLoadNum)
                 {
@@ -507,46 +530,43 @@ public:
     };
 
     //Display
-    void DrawBox(cv::Mat& dst, dxdemo::common::Object& obj)
+    void DrawBox(cv::Mat& dst, dxapp::common::Object& obj)
     {
-        cv::rectangle(dst, cv::Rect(obj._bbox._xmin, obj._bbox._ymin, obj._bbox._width, obj._bbox._height), dxdemo::common::color_table[obj._classId], 2);
+        cv::rectangle(dst, cv::Rect(obj._bbox._xmin, obj._bbox._ymin, obj._bbox._width, obj._bbox._height), dxapp::common::color_table[obj._classId], 2);
     };
 
-    void DrawCaption(cv::Mat& dst, dxdemo::common::Object& obj)
+    void DrawCaption(cv::Mat& dst, dxapp::common::Object& obj)
     {
         int textBaseLine = 0;
-        char scoreStr[16];
-        snprintf(scoreStr, sizeof(scoreStr), "%.2f", obj._conf);
-        std::string caption = obj._name + "=" + scoreStr;
-        auto textSize = cv::getTextSize(caption, cv::FONT_HERSHEY_SIMPLEX, 0.4, 1, &textBaseLine);
+        auto textSize = cv::getTextSize(obj._name, cv::FONT_HERSHEY_SIMPLEX, 0.4, 1, &textBaseLine);
         cv::rectangle(dst, cv::Point(obj._bbox._xmin, obj._bbox._ymin - textSize.height),
                             cv::Point(obj._bbox._xmin + textSize.width, obj._bbox._ymin),
-                            dxdemo::common::color_table[obj._classId], cv::FILLED);
-        cv::putText(dst, caption, cv::Point(obj._bbox._xmin, obj._bbox._ymin), cv::FONT_HERSHEY_SIMPLEX, 0.4, cv::Scalar(255,255,255));       
+                            dxapp::common::color_table[obj._classId], cv::FILLED);
+        cv::putText(dst, obj._name, cv::Point(obj._bbox._xmin, obj._bbox._ymin), cv::FONT_HERSHEY_SIMPLEX, 0.4, cv::Scalar(255,255,255));       
     };
     
-    void DrawPoseKpt(cv::Mat& dst, dxdemo::common::Object& obj)
+    void DrawPoseKpt(cv::Mat& dst, dxapp::common::Object& obj)
     {
-        for(size_t idx=0;idx<dxdemo::common::skeleton_nodes.size();++idx)
+        for(size_t idx=0;idx<dxapp::common::skeleton_nodes.size();++idx)
         {
-            auto node = dxdemo::common::skeleton_nodes[idx];
+            auto node = dxapp::common::skeleton_nodes[idx];
             auto point0 = obj._bbox._kpts[node[0]];
             auto point1 = obj._bbox._kpts[node[1]];
             if(point0._x >= 0 && point1._x >= 0)
             {
                 cv::line(dst, cv::Point2f(point0._x, point0._y), cv::Point2f(point1._x, point1._y), 
-                                dxdemo::common::pose_limb_color[idx], 2, cv::LINE_AA);
+                                dxapp::common::pose_limb_color[idx], 2, cv::LINE_AA);
             }
         }
         for(size_t idx=0;idx<obj._bbox._kpts.size();++idx)
         {
             auto point = obj._bbox._kpts[idx];
             cv::circle(dst, cv::Point2f(point._x, point._y), 3, 
-                                dxdemo::common::pose_kpt_color[idx], -1, cv::LINE_AA);
+                                dxapp::common::pose_kpt_color[idx], -1, cv::LINE_AA);
         }
     };
     
-    void DrawFaceKpt(cv::Mat& dst, dxdemo::common::Object& obj)
+    void DrawFaceKpt(cv::Mat& dst, dxapp::common::Object& obj)
     {
         for(size_t idx=0;idx<obj._bbox._kpts.size();++idx)
         {
@@ -556,7 +576,7 @@ public:
         }
     };
 
-    cv::Mat GetOutputStream(dxdemo::common::DetectObject& obj)
+    cv::Mat GetOutputStream(dxapp::common::DetectObject& obj)
     {
         cv::Mat dstImg;
         if(_srcType == ISP)
@@ -682,7 +702,7 @@ public:
         } // while
     }    
 
-    void DrawBox(int box_id, dxdemo::common::Object& obj)
+    void DrawBox(int box_id, dxapp::common::Object& obj)
     {
         int y, cb, cr;
 
@@ -698,7 +718,7 @@ public:
             BOXATTRBUF[box_id].Fill    = 0;    // not filled
             BOXATTRBUF[box_id].modVal  = 0;        // tone 100%
 
-            rgb2ycbcr(dxdemo::common::color_table[obj._classId], y, cb, cr);
+            rgb2ycbcr(dxapp::common::color_table[obj._classId], y, cb, cr);
             
             BOXATTRBUF[box_id].ColorY  = y;
             BOXATTRBUF[box_id].ColorCb = cb;
@@ -707,7 +727,7 @@ public:
 
     }
 
-    void DrawCaption(int box_id, dxdemo::common::Object& obj)
+    void DrawCaption(int box_id, dxapp::common::Object& obj)
     {
 
         if( (obj._bbox._xmin>0) && (obj._bbox._ymin>0) && (box_id < MAX_BOX) )

@@ -10,10 +10,11 @@ source ${SCRIPT_DIR}/scripts/common_util.sh
 
 # --- Initialize variables ---
 ENABLE_DEBUG_LOGS=0   # New flag for debug logging
-DOCKER_VOLUME_PATH=${DOCKER_VOLUME_PATH}
 FORCE_ARGS=""
 FORCE_REMOVE_MODELS=0
 FORCE_REMOVE_VIDEOS=0
+SYMLINK_TARGET_PATH="${SCRIPT_DIR}/../workspace"
+SYMLINK_ARGS="--symlink_target_path=${SYMLINK_TARGET_PATH}"
 
 pushd $SCRIPT_DIR
 
@@ -21,11 +22,11 @@ pushd $SCRIPT_DIR
 show_help() {
     print_colored "Usage: $(basename "$0") [OPTIONS]" "YELLOW"
     print_colored "Options:" "GREEN"
-    print_colored "  --docker_volume_path=<path>    Set Docker volume path (required in container mode)" "GREEN"
     print_colored "  [--force]                      Force overwrite if the file already exists" "GREEN"
     print_colored "  [--force-remove-models]        Force remove models if they exist" "GREEN"
     print_colored "  [--force-remove-videos]        Force remove videos if they exist" "GREEN"
     print_colored "  [--verbose]                    Enable verbose (debug) logging." "GREEN"
+    print_colored "  [--symbolic-link-target-path=<path>]  Set symlink target path (default: ../workspace)" "GREEN"
     print_colored "  [--help]                       Show this help message" "GREEN"
 
     if [ "$1" == "error" ] && [[ ! -n "$2" ]]; then
@@ -44,10 +45,6 @@ show_help() {
 # Parse arguments
 for i in "$@"; do
     case $1 in
-        --docker_volume_path=*)
-            DOCKER_VOLUME_PATH="${i#*=}"
-            shift
-            ;;
         --force)
             FORCE_ARGS="--force"
             shift
@@ -64,6 +61,11 @@ for i in "$@"; do
             ENABLE_DEBUG_LOGS=1
             shift # Consume argument
             ;;
+        --symbolic-link-target-path=*)
+            SYMLINK_TARGET_PATH="${1#*=}"
+            SYMLINK_ARGS="--symlink_target_path=${SYMLINK_TARGET_PATH}"
+            shift
+            ;;
         --help)
             show_help
             ;;
@@ -78,30 +80,12 @@ print_colored "RUNTIME_PATH($RUNTIME_PATH)" "DEBUG"
 print_colored "DX_AS_PATH($DX_AS_PATH)" "DEBUG"
 
 # Default values
-print_colored "=== DOCKER_VOLUME_PATH($DOCKER_VOLUME_PATH) is set ===" "INFO"
 
 setup_assets() {
     MODEL_PATH=./assets/models
     VIDEO_PATH=./assets/videos
-    CONTAINER_MODE=false
-
-    # Check if running in a container
-    if grep -qE "/docker|/lxc|/containerd" /proc/1/cgroup || [ -f /.dockerenv ]; then
-        CONTAINER_MODE=true
-        print_colored "(container mode detected)" "INFO"
-        
-        if [ -z "$DOCKER_VOLUME_PATH" ]; then
-            show_help "error" "--docker_volume_path must be provided in container mode."
-            exit 1
-        fi
-
-        SETUP_MODEL_ARGS="--output=${MODEL_PATH} --symlink_target_path=${DOCKER_VOLUME_PATH}/res/models"
-        SETUP_VIDEO_ARGS="--output=${VIDEO_PATH} --symlink_target_path=${DOCKER_VOLUME_PATH}/res/videos"
-    else
-        print_colored "(host mode detected)" "INFO"
-        SETUP_MODEL_ARGS="--output=${MODEL_PATH} --symlink_target_path=${DX_AS_PATH}/workspace/res/models"
-        SETUP_VIDEO_ARGS="--output=${VIDEO_PATH} --symlink_target_path=${DX_AS_PATH}/workspace/res/videos"
-    fi
+    SETUP_MODEL_ARGS="--output=${MODEL_PATH} ${SYMLINK_ARGS}"
+    SETUP_VIDEO_ARGS="--output=${VIDEO_PATH} ${SYMLINK_ARGS}"
 
     print_colored " MODEL_PATH: ${MODEL_PATH}" "INFO"
     MODEL_REAL_PATH=$(readlink -f "$MODEL_PATH")
@@ -111,7 +95,7 @@ setup_assets() {
             FORCE_ARGS="--force"
         fi
         print_colored " models directory not found. Running setup models script... ($MODEL_REAL_PATH)" "INFO"
-        ./setup_sample_models.sh $SETUP_MODEL_ARGS $FORCE_ARGS || { print_colored "Setup models script failed." "ERROR"; rm -rf $MODEL_PATH; exit 1; }
+        ./scripts/setup_sample_models.sh $SETUP_MODEL_ARGS $FORCE_ARGS || { print_colored "Setup models script failed." "ERROR"; rm -rf $MODEL_PATH; exit 1; }
     else
         print_colored " models directory found. ($MODEL_REAL_PATH)" "INFO"
     fi
@@ -124,7 +108,7 @@ setup_assets() {
             FORCE_ARGS="--force"
         fi
         print_colored " Video directory not found. Running setup models script... ($VIDEO_REAL_PATH)" "INFO"
-        ./setup_sample_videos.sh $SETUP_VIDEO_ARGS $FORCE_ARGS || { print_colored "Setup videos script failed." "ERROR"; rm -rf $VIDEO_PATH; exit 1; }
+        ./scripts/setup_sample_videos.sh $SETUP_VIDEO_ARGS $FORCE_ARGS || { print_colored "Setup videos script failed." "ERROR"; rm -rf $VIDEO_PATH; exit 1; }
     else
         print_colored " Video directory found. ($VIDEO_REAL_PATH)" "INFO"
     fi

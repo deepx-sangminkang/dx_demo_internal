@@ -56,8 +56,6 @@ endif()
 
 target_include_directories(face_recognition_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/extern/
-    ${CMAKE_SOURCE_DIR}/lib/
 )
 target_link_libraries(face_recognition_demo ${link_libs} ${STD_FS_LIB})
 
