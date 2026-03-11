@@ -25,15 +25,15 @@ ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, std:
     else
         inputType = AppInputType::VIDEO;
     auto inputShape = _ie->GetInputs().front().shape();
-    auto npuShape = dxdemo::common::Size((int)inputShape[1],(int)inputShape[1]);
-    auto dstShape = dxdemo::common::Size(_destWidth, _destHeight);
+    auto npuShape = dxapp::common::Size((int)inputShape[1],(int)inputShape[1]);
+    auto dstShape = dxapp::common::Size(_destWidth, _destHeight);
 
     _vStream = VideoStream(inputType, _videoSrc.first, numFrames, npuShape, AppInputFormat::IMAGE_BGR, dstShape, _ie);
     auto srcShape = _vStream._srcSize;
     _srcWidth = srcShape._width;
     _srcHeight = srcShape._height;
     _name = "app" + std::to_string(_channel);
-    dxdemo::common::Size_f _postprocRatio;
+    dxapp::common::Size_f _postprocRatio;
     _postprocRatio._width = (float)dstShape._width/srcShape._width;
     _postprocRatio._height = (float)dstShape._height/srcShape._height;
 
@@ -46,12 +46,12 @@ ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, std:
     }
     else
     {
-        dxdemo::common::Size resizeShpae((int)(srcShape._width * _preprocRatio), (int)(srcShape._height * _preprocRatio));
+        dxapp::common::Size resizeShpae((int)(srcShape._width * _preprocRatio), (int)(srcShape._height * _preprocRatio));
         _postprocPaddedSize._width = (npuShape._width - resizeShpae._width) / 2.f;
         _postprocPaddedSize._height = (npuShape._height - resizeShpae._height) / 2.f;
     }
 
-    _postprocScaleRatio = dxdemo::common::Size_f(_postprocRatio._width/_preprocRatio, _postprocRatio._height/_preprocRatio);
+    _postprocScaleRatio = dxapp::common::Size_f(_postprocRatio._width/_preprocRatio, _postprocRatio._height/_preprocRatio);
     
     _resultFrame = cv::Mat(_destHeight, _destWidth, CV_8UC3, cv::Scalar(0, 0, 0));
     yolo = Yolo(yoloParam);
@@ -85,22 +85,22 @@ ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, int 
     outputMemory = nullptr;
 }
 ObjectDetection::~ObjectDetection() {}
-dxdemo::common::DetectObject ObjectDetection::GetScalingBBox(std::vector<BoundingBox>& bboxes)
+dxapp::common::DetectObject ObjectDetection::GetScalingBBox(std::vector<BoundingBox>& bboxes)
 {
-    dxdemo::common::DetectObject result;
+    dxapp::common::DetectObject result;
     result._num_of_detections = bboxes.size();
     for (auto& b : bboxes)
     {
-        dxdemo::common::BBox box;
+        dxapp::common::BBox box;
         box._xmin = (b.box[0] - _postprocPaddedSize._width) * _postprocScaleRatio._width;
         box._ymin = (b.box[1] - _postprocPaddedSize._height) * _postprocScaleRatio._height;
         box._xmax = (b.box[2] - _postprocPaddedSize._width) * _postprocScaleRatio._width;
         box._ymax = (b.box[3] - _postprocPaddedSize._height) * _postprocScaleRatio._height;
         box._width = (b.box[2] - b.box[0]) * _postprocScaleRatio._width;
         box._height = (b.box[3] - b.box[1]) * _postprocScaleRatio._height;
-        box._kpts.emplace_back(dxdemo::common::Point_f(-1 , -1, -1));
+        box._kpts.emplace_back(dxapp::common::Point_f(-1 , -1, -1));
     
-        dxdemo::common::Object object;
+        dxapp::common::Object object;
         object._bbox = box;
         object._conf = b.score;
         object._classId = b.label;
@@ -129,7 +129,7 @@ void ObjectDetection::threadFunc(int period)
         _fps_time_s = std::chrono::high_resolution_clock::now();
         std::ignore = _ie->RunAsync(input, (void*)this, (void*)outputMemory);
         std::vector<BoundingBox> bboxes;
-        dxdemo::common::DetectObject bboxes_objects;
+        dxapp::common::DetectObject bboxes_objects;
         {
             std::unique_lock<std::mutex> lk(_lock);
             if(!_bboxes.empty() && _toggleDrawing)

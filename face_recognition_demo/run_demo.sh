@@ -6,20 +6,22 @@ source "${SCRIPT_DIR}/scripts/common_util.sh"
 
 pushd "$SCRIPT_DIR" > /dev/null
 
-# Build if binary not yet present
+# Run install.sh if binary not yet present
 if [ ! -f "./bin/face_recognition_demo" ]; then
-    print_colored "face_recognition_demo not built. Building first..." "INFO"
-    bash "${SCRIPT_DIR}/build.sh"
+    print_colored "face_recognition_demo not found. Running install.sh..." "INFO"
+    bash "${SCRIPT_DIR}/install.sh" || { print_colored "install.sh failed." "ERROR"; exit 1; }
 fi
 
 ASSETS="${SCRIPT_DIR}/assets"
 HYUNDAI_MODELS="${ASSETS}/hyundai_models"
 if [ ! -d "${HYUNDAI_MODELS}" ]; then
-    print_colored "Hyundai models not found at ${HYUNDAI_MODELS}. Run ./setup_hyundai_models.sh first." "ERROR"
-    exit 1
+    print_colored "Hyundai models not found. Running setup.sh..." "INFO"
+    bash "${SCRIPT_DIR}/setup.sh" || { print_colored "setup.sh failed." "ERROR"; exit 1; }
 fi
 
 BIN="${SCRIPT_DIR}/bin/face_recognition_demo"
+
+print_colored "Press ESC or Q to stop the demo." "INFO"
 
 "$BIN" \
     -m0 "${HYUNDAI_MODELS}/HyundaiPytorchHalfpixel_1.dxnn" \

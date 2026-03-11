@@ -6,19 +6,21 @@ source "${SCRIPT_DIR}/scripts/common_util.sh"
 
 pushd "$SCRIPT_DIR" > /dev/null
 
-# Build if binary not yet present
+# Run install.sh if binary not yet present
 if [ ! -f "./bin/pose_demo" ]; then
-    print_colored "pose_demo not built. Building first..." "INFO"
-    bash "${SCRIPT_DIR}/build.sh"
+    print_colored "pose_demo not found. Running install.sh..." "INFO"
+    bash "${SCRIPT_DIR}/install.sh" || { print_colored "install.sh failed." "ERROR"; exit 1; }
 fi
 
 ASSETS="${SCRIPT_DIR}/assets"
 if [ ! -d "${ASSETS}/models" ] || [ ! -d "${ASSETS}/videos" ]; then
-    print_colored "Assets not found at ${ASSETS}. Run ./setup.sh first." "ERROR"
-    exit 1
+    print_colored "Assets not found. Running setup.sh..." "INFO"
+    bash "${SCRIPT_DIR}/setup.sh" || { print_colored "setup.sh failed." "ERROR"; exit 1; }
 fi
 
 BIN="${SCRIPT_DIR}/bin/pose_demo"
+
+print_colored "Press ESC or Q to stop the demo." "INFO"
 
 echo "0: Pose Estimation (YOLOv5Pose-640)"
 echo "1: Pose Estimation With PPU (YOLOv5Pose-640)"

@@ -54,8 +54,10 @@ build*/
 # docker
 docker/*.tar.gz
 
-/assets/
+assets/
 download/
+bin/
+workspace/
 
 # VS(Windows)
 .vs/*

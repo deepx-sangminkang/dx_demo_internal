@@ -98,7 +98,7 @@ public:
                 _srcMode = PRELOAD;
                 _preLoadNum = 1;
                 _frame = cv::Mat(_npuSize._height, _npuSize._width, CV_8UC3, cv::Scalar(0, 0, 0));
-                dxapp::common::readBinary(srcPath, _frame.data);
+                dxdemo::common::readBinary(srcPath, _frame.data);
                 _srcSize._width = _frame.cols;
                 _srcSize._height = _frame.rows;         
             break;
@@ -284,14 +284,14 @@ public:
         }
 
     //Input Alignment
-        auto npu_input_length = _inferenceEngine->input_size();
-        auto npu_input_shape = _inferenceEngine->inputs().front().shape();
+        auto npu_input_length = _inferenceEngine->GetInputSize();
+        auto npu_input_shape = _inferenceEngine->GetInputs().front().shape();
         uint64_t factorize_shape = npu_input_shape[1] * npu_input_shape[1] * 3;
         if(factorize_shape != npu_input_length)
         {
             _need_preproc = true;
             _imgBuffer = vector<uint8_t>(npu_input_length, 0);
-            _align_factor = dxapp::common::get_align_factor(_npuSize._width * 3, 64);
+            _align_factor = dxdemo::common::get_align_factor(_npuSize._width * 3, 64);
         }
 
     //PreloadNum
@@ -532,7 +532,7 @@ public:
     //Display
     void DrawBox(cv::Mat& dst, dxapp::common::Object& obj)
     {
-        cv::rectangle(dst, cv::Rect(obj._bbox._xmin, obj._bbox._ymin, obj._bbox._width, obj._bbox._height), dxapp::common::color_table[obj._classId], 2);
+        cv::rectangle(dst, cv::Rect(obj._bbox._xmin, obj._bbox._ymin, obj._bbox._width, obj._bbox._height), dxdemo::common::color_table[obj._classId], 2);
     };
 
     void DrawCaption(cv::Mat& dst, dxapp::common::Object& obj)
@@ -541,28 +541,28 @@ public:
         auto textSize = cv::getTextSize(obj._name, cv::FONT_HERSHEY_SIMPLEX, 0.4, 1, &textBaseLine);
         cv::rectangle(dst, cv::Point(obj._bbox._xmin, obj._bbox._ymin - textSize.height),
                             cv::Point(obj._bbox._xmin + textSize.width, obj._bbox._ymin),
-                            dxapp::common::color_table[obj._classId], cv::FILLED);
+                            dxdemo::common::color_table[obj._classId], cv::FILLED);
         cv::putText(dst, obj._name, cv::Point(obj._bbox._xmin, obj._bbox._ymin), cv::FONT_HERSHEY_SIMPLEX, 0.4, cv::Scalar(255,255,255));       
     };
     
     void DrawPoseKpt(cv::Mat& dst, dxapp::common::Object& obj)
     {
-        for(size_t idx=0;idx<dxapp::common::skeleton_nodes.size();++idx)
+        for(size_t idx=0;idx<dxdemo::common::skeleton_nodes.size();++idx)
         {
-            auto node = dxapp::common::skeleton_nodes[idx];
+            auto node = dxdemo::common::skeleton_nodes[idx];
             auto point0 = obj._bbox._kpts[node[0]];
             auto point1 = obj._bbox._kpts[node[1]];
             if(point0._x >= 0 && point1._x >= 0)
             {
                 cv::line(dst, cv::Point2f(point0._x, point0._y), cv::Point2f(point1._x, point1._y), 
-                                dxapp::common::pose_limb_color[idx], 2, cv::LINE_AA);
+                                dxdemo::common::pose_limb_color[idx], 2, cv::LINE_AA);
             }
         }
         for(size_t idx=0;idx<obj._bbox._kpts.size();++idx)
         {
             auto point = obj._bbox._kpts[idx];
             cv::circle(dst, cv::Point2f(point._x, point._y), 3, 
-                                dxapp::common::pose_kpt_color[idx], -1, cv::LINE_AA);
+                                dxdemo::common::pose_kpt_color[idx], -1, cv::LINE_AA);
         }
     };
     
@@ -718,7 +718,7 @@ public:
             BOXATTRBUF[box_id].Fill    = 0;    // not filled
             BOXATTRBUF[box_id].modVal  = 0;        // tone 100%
 
-            rgb2ycbcr(dxapp::common::color_table[obj._classId], y, cb, cr);
+            rgb2ycbcr(dxdemo::common::color_table[obj._classId], y, cb, cr);
             
             BOXATTRBUF[box_id].ColorY  = y;
             BOXATTRBUF[box_id].ColorCb = cb;

@@ -84,20 +84,19 @@ print_colored "DX_AS_PATH($DX_AS_PATH)" "DEBUG"
 setup_assets() {
     MODEL_PATH=./assets/models
     VIDEO_PATH=./assets/videos
-    SETUP_MODEL_ARGS="--output=${MODEL_PATH} ${SYMLINK_ARGS}"
     SETUP_VIDEO_ARGS="--output=${VIDEO_PATH} ${SYMLINK_ARGS}"
 
     print_colored " MODEL_PATH: ${MODEL_PATH}" "INFO"
-    MODEL_REAL_PATH=$(readlink -f "$MODEL_PATH")
-    # Check and set up models
-    if [ ! -d "$MODEL_REAL_PATH" ] || [ "$FORCE_ARGS" != "" ]; then
+    MODEL_FILE="${MODEL_PATH}/DnCNN_25.dxnn"
+    # Check and set up model
+    if [ ! -f "$MODEL_FILE" ] || [ "$FORCE_ARGS" != "" ]; then
         if [ $FORCE_REMOVE_MODELS -eq 1 ]; then
             FORCE_ARGS="--force"
         fi
-        print_colored " models directory not found. Running setup models script... ($MODEL_REAL_PATH)" "INFO"
-        ./scripts/setup_sample_models.sh $SETUP_MODEL_ARGS $FORCE_ARGS || { print_colored "Setup models script failed." "ERROR"; rm -rf $MODEL_PATH; exit 1; }
+        print_colored " DnCNN_25.dxnn not found. Running setup_dncnn_model.sh..." "INFO"
+        ./scripts/setup_dncnn_model.sh --output=${MODEL_PATH} $FORCE_ARGS || { print_colored "Setup model script failed." "ERROR"; exit 1; }
     else
-        print_colored " models directory found. ($MODEL_REAL_PATH)" "INFO"
+        print_colored " DnCNN_25.dxnn found. ($MODEL_FILE)" "INFO"
     fi
 
     print_colored "VIDEO_PATH: ${VIDEO_PATH}" "INFO"
