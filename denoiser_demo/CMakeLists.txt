@@ -41,7 +41,7 @@ add_dxrt_lib()
 add_opencv()
 
 add_executable(denoiser_demo
-    ${CMAKE_SOURCE_DIR}/denoiser.cpp
+    ${CMAKE_SOURCE_DIR}/src/denoiser.cpp
 )
 
 if(STD_FS_NO_LIB_NEEDED)

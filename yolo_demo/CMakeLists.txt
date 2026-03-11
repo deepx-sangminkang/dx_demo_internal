@@ -40,7 +40,7 @@ endif()
 add_dxrt_lib()
 add_opencv()
 
-set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/demo_utils)
+set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/src/demo_utils)
 set(DEMO_UTILS_SRC
     ${DEMO_UTILS_DIR}/yolo_cfg.cpp
     ${DEMO_UTILS_DIR}/yolo.cpp
@@ -53,7 +53,7 @@ set(DEMO_UTILS_SRC
 
 add_executable(yolo_demo
     ${DEMO_UTILS_SRC}
-    ${CMAKE_SOURCE_DIR}/yolo_1channel.cpp
+    ${CMAKE_SOURCE_DIR}/src/yolo_1channel.cpp
 )
 
 if(STD_FS_NO_LIB_NEEDED)

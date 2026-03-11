@@ -40,7 +40,7 @@ endif()
 add_dxrt_lib()
 add_opencv()
 
-set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/demo_utils)
+set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/src/demo_utils)
 set(DEMO_UTILS_SRC
     ${DEMO_UTILS_DIR}/yolo_cfg.cpp
     ${DEMO_UTILS_DIR}/yolo.cpp
@@ -53,7 +53,7 @@ set(DEMO_UTILS_SRC
 
 add_executable(pose_seg_demo
     ${DEMO_UTILS_SRC}
-    ${CMAKE_SOURCE_DIR}/yolo_pose_and_segmentation.cpp
+    ${CMAKE_SOURCE_DIR}/src/yolo_pose_and_segmentation.cpp
 )
 
 if(STD_FS_NO_LIB_NEEDED)

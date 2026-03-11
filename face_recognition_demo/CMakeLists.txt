@@ -41,11 +41,11 @@ add_dxrt_lib()
 add_opencv()
 
 add_executable(face_recognition_demo
-    ${CMAKE_SOURCE_DIR}/face_recognition_demo.cpp
-    ${CMAKE_SOURCE_DIR}/ssd.cpp
-    ${CMAKE_SOURCE_DIR}/nms.cpp
-    ${CMAKE_SOURCE_DIR}/bbox.cpp
-    ${CMAKE_SOURCE_DIR}/utils.cpp
+    ${CMAKE_SOURCE_DIR}/src/face_recognition_demo.cpp
+    ${CMAKE_SOURCE_DIR}/src/ssd.cpp
+    ${CMAKE_SOURCE_DIR}/src/nms.cpp
+    ${CMAKE_SOURCE_DIR}/src/bbox.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils.cpp
 )
 
 if(STD_FS_NO_LIB_NEEDED)

@@ -12,9 +12,9 @@ if [ ! -f "./bin/yolo_demo" ]; then
     bash "${SCRIPT_DIR}/build.sh"
 fi
 
-ASSETS="${SCRIPT_DIR}/../assets"
+ASSETS="${SCRIPT_DIR}/assets"
 if [ ! -d "${ASSETS}/models" ] || [ ! -d "${ASSETS}/videos" ]; then
-    print_colored "Assets not found at ${ASSETS}. Run setup.sh in the parent dx_demo_internal directory first." "ERROR"
+    print_colored "Assets not found at ${ASSETS}. Run ./setup.sh first." "ERROR"
     exit 1
 fi
 

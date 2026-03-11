@@ -12,6 +12,13 @@ target_arch=$(uname -m)
 
 export DEBIAN_FRONTEND=noninteractive
 
+function pkgs_installed() {
+    for pkg in "$@"; do
+        dpkg -s "$pkg" &>/dev/null || return 1
+    done
+    return 0
+}
+
 function compare_version() {
     awk -v n1="$1" -v n2="$2" 'BEGIN { if (n1 >= n2) exit 0; else exit 1; }'
 }
@@ -19,13 +26,20 @@ function compare_version() {
 function install_dep() {
     cmake_version_required=3.14
     install_cmake=false
-    echo " Install dependence package tools "
-    sudo apt-get update
-    if [ $? -ne 0 ]; then
-        echo "Failed to apt update."
-        exit 1
+
+    local dep_pkgs=(build-essential make zlib1g-dev libcurl4-openssl-dev wget tar zip cmake)
+    if ! pkgs_installed "${dep_pkgs[@]}"; then
+        echo " Install dependence package tools "
+        sudo apt-get update
+        if [ $? -ne 0 ]; then
+            echo "Failed to apt update."
+            exit 1
+        fi
+        sudo apt-get -y install "${dep_pkgs[@]}"
+    else
+        echo " [SKIP] dep packages already installed"
     fi
-    sudo apt-get update && sudo apt-get -y install build-essential make zlib1g-dev libcurl4-openssl-dev wget tar zip cmake
+
     cmake_version=$(cmake --version |grep -oP "\d+\.\d+\.\d+")
     if compare_version "$cmake_version" "$cmake_version_required"; then
         install_cmake=false
@@ -49,31 +63,62 @@ function install_dep() {
         make -j $(($(nproc) / 2))
         sudo make install
     fi
-    sudo apt install ninja-build
-    sudo apt-get -y install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+    if ! pkgs_installed ninja-build; then
+        sudo apt install ninja-build
+    else
+        echo " [SKIP] ninja-build already installed"
+    fi
+
+    if ! pkgs_installed gcc-aarch64-linux-gnu g++-aarch64-linux-gnu; then
+        sudo apt-get -y install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+    else
+        echo " [SKIP] aarch64 cross-compiler already installed"
+    fi
 }
 
 function install_opencv() {
-    echo " Install opencv dependent library "
-    sudo apt -y install libjpeg-dev libtiff5-dev ffmpeg \
-         libavcodec-dev libavformat-dev libswscale-dev libxvidcore-dev libavutil-dev \
-         libtbb-dev libeigen3-dev libx264-dev libv4l-dev v4l-utils
-
-    if apt-cache show libfreetype-dev > /dev/null 2>&1; then
-        sudo apt-get install -y libfreetype-dev
+    local opencv_pkgs=(libjpeg-dev libtiff5-dev ffmpeg libavcodec-dev libavformat-dev \
+        libswscale-dev libxvidcore-dev libavutil-dev libtbb-dev libeigen3-dev libx264-dev \
+        libv4l-dev v4l-utils)
+    if ! pkgs_installed "${opencv_pkgs[@]}"; then
+        echo " Install opencv dependent library "
+        sudo apt-get update
+        sudo apt -y install "${opencv_pkgs[@]}"
+    else
+        echo " [SKIP] opencv dependent packages already installed"
     fi
 
-    sudo apt-get clean && sudo apt update && sudo apt-get -y upgrade
-    sudo apt -y install libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev
+    if ! pkgs_installed libfreetype-dev; then
+        if apt-cache show libfreetype-dev > /dev/null 2>&1; then
+            sudo apt-get install -y libfreetype-dev
+        fi
+    else
+        echo " [SKIP] libfreetype-dev already installed"
+    fi
 
-    sudo apt-get clean && sudo apt update && sudo apt-get -y upgrade
-    sudo apt-get -y install libgtk2.0-dev
+    if ! pkgs_installed libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev; then
+        sudo apt-get clean && sudo apt update && sudo apt-get -y upgrade
+        sudo apt -y install libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev
+    else
+        echo " [SKIP] gstreamer packages already installed"
+    fi
 
-    sudo apt -y --reinstall install libopencv-dev python3-opencv
+    if ! pkgs_installed libgtk2.0-dev; then
+        sudo apt-get clean && sudo apt update && sudo apt-get -y upgrade
+        sudo apt-get -y install libgtk2.0-dev
+    else
+        echo " [SKIP] libgtk2.0-dev already installed"
+    fi
 
-    if [ $? -ne 0 ]; then
-        echo "Failed to install OpenCV dependent libraries."
-        exit 1
+    if ! pkgs_installed libopencv-dev; then
+        sudo apt -y --reinstall install libopencv-dev python3-opencv
+        if [ $? -ne 0 ]; then
+            echo "Failed to install OpenCV dependent libraries."
+            exit 1
+        fi
+    else
+        echo " [SKIP] libopencv-dev already installed"
     fi
 }
 
