@@ -305,7 +305,7 @@ void Tracker::run(std::vector<cv::Rect> D)
 FaceData::FaceData(int _id, cv::Mat _image, float *_feature_vector)
 {
     age_idx = -1;
-    age_idx = -1;
+    gender_idx = -1;
     id = _id;
     image = _image;
     memcpy(feature_vector, _feature_vector, sizeof(float) * 512);

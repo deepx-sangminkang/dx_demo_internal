@@ -57,12 +57,8 @@ std::vector<int> age_gender_post_processing(dxrt::TensorPtrs outputs)
 
 std::vector<int> run_age_gender(dxrt::InferenceEngine *ie, cv::Mat& image)
 {
-    // RESIZE BY INTER AREA
-    cv::Mat resized, input;
-    cv::cvtColor(image, input, cv::COLOR_BGR2RGB);
-    resize(input, resized, cv::Size(FR_INPUT_WIDTH, FR_INPUT_HEIGHT), 0.0, 0.0, cv::INTER_AREA);
-    
-    auto tensors = ie->Run(image.data);
+    cv::Mat input = preprocess(image, cv::Size(FR_INPUT_WIDTH, FR_INPUT_HEIGHT), cv::INTER_AREA);
+    auto tensors = ie->Run(input.data);
     std::vector<int> result = age_gender_post_processing(tensors);
     return result;
 }
@@ -82,8 +78,7 @@ std::vector<cv::Point2f> run_landmark(dxrt::InferenceEngine *ie, cv::Mat image, 
 FaceData run_recognition(dxrt::InferenceEngine *ie, cv::Mat image, int id)
 {
     cv::Mat input = preprocess(image, cv::Size(FR_INPUT_WIDTH, FR_INPUT_HEIGHT));
-    cv::cvtColor(image, input, cv::COLOR_BGR2RGB);
-    auto tensors = ie->Run(image.data);
+    auto tensors = ie->Run(input.data);
     float *feature_vector = (float *)tensors[0]->data();
     return FaceData(id, image, feature_vector);
 }
