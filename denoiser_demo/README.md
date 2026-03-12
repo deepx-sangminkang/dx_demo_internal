@@ -28,3 +28,7 @@ cd denoiser_demo
 ## 종료 방법
 
 - 실행 중 `ESC` 또는 `Q` 키를 누르면 종료할 수 있습니다.
+
+## 스크린샷
+
+![denoiser_demo](img/denoiser_demo_screenshot.png)

@@ -30,3 +30,7 @@ cd pose_seg_demo
 ## 종료 방법
 
 - 실행 중 `ESC` 또는 `Q` 키를 누르면 종료할 수 있습니다.
+
+## 스크린샷
+
+![pose_seg_demo](img/pose_seg_demo_screenshot.png)

@@ -31,3 +31,23 @@ cd <demo_directory>
 ## 데모별 문서
 
 각 데모 디렉터리의 `README.md`에 해당 데모의 목적, 실행 방법, 입력 리소스에 대한 한글 설명을 추가했습니다.
+
+## 스크린샷
+
+### denoiser_demo
+![denoiser_demo](denoiser_demo/img/denoiser_demo_screenshot.png)
+
+### face_recognition_demo
+![face_recognition_demo](face_recognition_demo/img/face_recognition_demo_screenshot.png)
+
+### pose_demo
+![pose_demo](pose_demo/img/pose_demo_screenshot.png)
+
+### pose_seg_demo
+![pose_seg_demo](pose_seg_demo/img/pose_seg_demo_screenshot.png)
+
+### yolo_demo
+![yolo_demo](yolo_demo/img/yolo_demo_yolov7_screenshot.png)
+
+### yolo_multi_demo
+![yolo_multi_demo](yolo_multi_demo/img/yolo_multi_demo_screenshot.png)
