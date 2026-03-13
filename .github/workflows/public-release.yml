@@ -13,9 +13,9 @@ on:
         required: false
         default: true
       public_repo:
-        description: "Public repository to release to (default: DEEPX-AI/dx-runtime)"
+        description: "Public repository to release to (default: DEEPX-AI/dx_demo_internal)"
         required: false
-        default: "DEEPX-AI/dx-runtime"
+        default: "DEEPX-AI/dx_demo_internal"
 
 permissions: write-all
 
@@ -46,7 +46,7 @@ jobs:
     with:
       target_commit: ${{ needs.set_commit.outputs.commit_sha }}
       manual_release: ${{ github.event.inputs.manual_release }}
-      internal_repo: deepx/dx-runtime
+      internal_repo: deepx/dx_demo_internal
       public_repo: ${{ github.event.inputs.public_repo }}
       submodules: false
     secrets:
