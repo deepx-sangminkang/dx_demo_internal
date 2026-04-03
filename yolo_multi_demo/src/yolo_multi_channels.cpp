@@ -320,7 +320,7 @@ DXRT_TRY_CATCH_BEGIN
     const int BOARD_HEIGHT = appConfig.board_height;
 
     int div = devideBoard(appConfig.video_sources.size());
-    LOG_VALUE(div)
+    LOG_VALUE(div);
     int divWidth = BOARD_WIDTH / div;
     int divHeight = BOARD_HEIGHT / div;
     if(appConfig.is_expand_mode && appConfig.video_sources.size()!=33 && appConfig.video_sources.size()!=73 && appConfig.video_sources.size()!= 61 && appConfig.video_sources.size()!=41) {
