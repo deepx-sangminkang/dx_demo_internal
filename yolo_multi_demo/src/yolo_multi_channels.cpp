@@ -16,6 +16,9 @@
 #include <iostream>
 #include <cxxopts.hpp>
 #include <opencv2/opencv.hpp>
+#ifdef HAVE_OPENCV_FREETYPE
+#include <opencv2/freetype.hpp>
+#endif
 
 #include "display.h"
 
@@ -26,6 +29,7 @@
 #include <rapidjson/stringbuffer.h>
 
 #include <utils/common_util.hpp>    
+#include <dxrt/device_info_status.h>
 
 #define DISPLAY_WINDOW_NAME "Object Detection"
 #define EXPAND_WINDOW_NAME "Expand Window"
@@ -35,7 +39,6 @@
 #define INPUT_CAPTURE_PERIOD_MS 33
 
 static bool g_full_screan = false;
-static bool g_no_display = false;
 
 /**
  * @brief AppConfig Definition
@@ -58,6 +61,12 @@ struct AppConfig
     int is_show_fps;
     int is_fill_blank;
     int is_expand_mode;
+    int is_fullsize_mode;
+
+    int grid_cols;   // 0 = auto (ceil(sqrt(N)))
+    int grid_rows;   // 0 = auto
+    int num_devices; // for sidebar display
+    float sidebar_font_scale; // 1.0 = default, <1.0 smaller, >1.0 larger
 };
 
 // pre/post parameter table
@@ -84,9 +93,7 @@ const char* usage =
 "yolo demo\n"
 "  -c, --config        use config json file for run application\n"
 "                      e.g. sudo yolo_multi -c _multi_od_.json -a \n"
-"      --no-display    run without display output (headless mode)\n"
-"                      e.g. sudo yolo_multi -c _multi_od_.json --no-display\n"
-"      --window_size   FPS by average over the last {window_size} seconds (default: 60)\n"
+"      --window_size    FPS by average over the last {window_size} seconds (default: 60)\n"
 "                      e.g. sudo yolo_multi -c _multi_od_.json --window_size 60\n"
 "  -h, --help          show help\n"
 ;
@@ -202,6 +209,42 @@ int ApplicationJsonParser(std::string configPath, AppConfig* dst)
         {
             dst->is_expand_mode = false;
         }
+        if(displayConfig.HasMember("dynamic_window_mode"))
+        {
+            DXRT_ASSERT(displayConfig["dynamic_window_mode"].IsBool(), "ERR. dynamic_window_mode must be boolean");
+            dst->is_fullsize_mode = !displayConfig["dynamic_window_mode"].GetBool();
+        }
+        else
+        {
+            dst->is_fullsize_mode = true;
+        }
+
+        dst->grid_cols = 0;
+        dst->grid_rows = 0;
+        if(displayConfig.HasMember("grid_cols"))
+        {
+            DXRT_ASSERT(displayConfig["grid_cols"].IsInt(), "ERR. grid_cols must be integer");
+            dst->grid_cols = displayConfig["grid_cols"].GetInt();
+        }
+        if(displayConfig.HasMember("grid_rows"))
+        {
+            DXRT_ASSERT(displayConfig["grid_rows"].IsInt(), "ERR. grid_rows must be integer");
+            dst->grid_rows = displayConfig["grid_rows"].GetInt();
+        }
+
+        dst->num_devices = 1;
+        if(doc.HasMember("num_devices"))
+        {
+            DXRT_ASSERT(doc["num_devices"].IsInt(), "ERR. num_devices must be integer");
+            dst->num_devices = doc["num_devices"].GetInt();
+        }
+
+        dst->sidebar_font_scale = 1.0f;
+        if(displayConfig.HasMember("sidebar_font_scale"))
+        {
+            DXRT_ASSERT(displayConfig["sidebar_font_scale"].IsNumber(), "ERR. sidebar_font_scale must be number");
+            dst->sidebar_font_scale = (float)displayConfig["sidebar_font_scale"].GetDouble();
+        }
         
         DXRT_ASSERT(doc.HasMember("video_sources"), "ERR. video_sources argument not placed");
         DXRT_ASSERT(doc["video_sources"].IsArray(), "ERR. video_sources must be array");
@@ -270,6 +313,360 @@ YoloParam getYoloParameter(std::string model_name){
 }
 YoloParam yoloParam;
 
+// --- CPU 로드 측정 (Linux) ---
+#ifdef __linux
+static float getCpuLoad()
+{
+    static uint64_t lastIdle = 0, lastTotal = 0;
+    std::ifstream stat("/proc/stat");
+    if(!stat.is_open()) return 0.f;
+    std::string cpu;
+    uint64_t user, nice, system, idle, iowait = 0, irq = 0, softirq = 0;
+    stat >> cpu >> user >> nice >> system >> idle >> iowait >> irq >> softirq;
+    uint64_t total = user + nice + system + idle + iowait + irq + softirq;
+    uint64_t deltaIdle  = idle  - lastIdle;
+    uint64_t deltaTotal = total - lastTotal;
+    lastIdle  = idle;
+    lastTotal = total;
+    if(deltaTotal == 0) return 0.f;
+    return (1.0f - (float)deltaIdle / deltaTotal) * 100.f;
+}
+#else
+static float getCpuLoad() { return 0.f; }
+#endif
+
+// --- EXIT 버튼 마우스 콜백 ---
+static bool g_exitRequested = false;
+static cv::Rect g_exitBtnRect;
+
+// --- NPU average temperature ---
+static float getNpuAvgTemp(int numDevices)
+{
+    if(numDevices <= 0) return 0.f;
+    int sum = 0, count = 0;
+    for(int i = 0; i < numDevices; i++) {
+        try {
+            auto status = dxrt::DeviceStatus::GetCurrentStatus(i);
+            int temp = status.Temperature(0);
+            if(temp > 0) { sum += temp; count++; }
+        } catch(...) {}
+    }
+    return (count > 0) ? (float)sum / count : 0.f;
+}
+
+static void onMouseCallback(int event, int x, int y, int /*flags*/, void* /*userdata*/)
+{
+    if(event == cv::EVENT_LBUTTONDOWN)
+    {
+        if(g_exitBtnRect.contains(cv::Point(x, y)))
+            g_exitRequested = true;
+    }
+}
+
+// --- FreeType font instance (loaded once) ---
+#ifdef HAVE_OPENCV_FREETYPE
+static cv::Ptr<cv::freetype::FreeType2> g_ft2;
+static bool g_ft2_initialized = false;
+
+static cv::Ptr<cv::freetype::FreeType2> getFreeType()
+{
+    if(!g_ft2_initialized)
+    {
+        g_ft2_initialized = true;
+        const char* fontPaths[] = {
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            nullptr
+        };
+        for(int i = 0; fontPaths[i]; i++)
+        {
+            try {
+                g_ft2 = cv::freetype::createFreeType2();
+                g_ft2->loadFontData(fontPaths[i], 0);
+                std::cout << "[Sidebar] Loaded font: " << fontPaths[i] << std::endl;
+                break;
+            } catch(...) {
+                g_ft2.release();
+            }
+        }
+    }
+    return g_ft2;
+}
+#endif
+
+// --- Sidebar background image (loaded once) ---
+static cv::Mat g_sidebarBg;
+static bool g_sidebarBg_loaded = false;
+static int g_sidebarBg_w = 0, g_sidebarBg_h = 0;
+
+static const cv::Mat& getSidebarBg(int w, int h)
+{
+    if(!g_sidebarBg_loaded) {
+        g_sidebarBg_loaded = true;
+        cv::Mat raw = cv::imread("sample/dx_panel_logo.png", cv::IMREAD_UNCHANGED);
+        if(raw.empty())
+            raw = cv::imread("../sample/dx_panel_logo.png", cv::IMREAD_UNCHANGED);
+        if(!raw.empty()) {
+            // Convert RGBA to BGR (drop alpha, blend onto dark background)
+            if(raw.channels() == 4) {
+                cv::Mat bgr, alpha;
+                std::vector<cv::Mat> ch;
+                cv::split(raw, ch);
+                cv::merge(std::vector<cv::Mat>{ch[0], ch[1], ch[2]}, bgr);
+                alpha = ch[3];
+                // Blend with dark background (15,15,15)
+                cv::Mat bg(raw.rows, raw.cols, CV_8UC3, cv::Scalar(15, 15, 15));
+                cv::Mat alphaF;
+                alpha.convertTo(alphaF, CV_32F, 1.0/255.0);
+                std::vector<cv::Mat> alphaChannels = {alphaF, alphaF, alphaF};
+                cv::Mat alpha3;
+                cv::merge(alphaChannels, alpha3);
+                cv::Mat fgF, bgF;
+                bgr.convertTo(fgF, CV_32FC3);
+                bg.convertTo(bgF, CV_32FC3);
+                cv::Mat blended;
+                cv::multiply(fgF, alpha3, fgF);
+                cv::multiply(bgF, cv::Scalar(1,1,1) - alpha3, bgF);
+                cv::add(fgF, bgF, blended);
+                blended.convertTo(g_sidebarBg, CV_8UC3);
+                // Darken the result
+                g_sidebarBg.convertTo(g_sidebarBg, -1, 0.7, 0);
+            } else {
+                g_sidebarBg = raw;
+            }
+            // std::cout << "[Sidebar] Loaded background: dx_panel_logo.png" << std::endl;
+        }
+    }
+    // Resize cache if dimensions changed
+    static cv::Mat resized;
+    if(!g_sidebarBg.empty() && (w != g_sidebarBg_w || h != g_sidebarBg_h)) {
+        cv::resize(g_sidebarBg, resized, cv::Size(w, h), 0, 0, cv::INTER_AREA);
+        g_sidebarBg_w = w;
+        g_sidebarBg_h = h;
+    }
+    return resized;
+}
+
+// --- 사이드바 렌더링 ---
+static void renderSidebar(cv::Mat& frame,
+                          int sidebarX, int sidebarW, int boardH,
+                          int activeStreams, int numDevices,
+                          float totalFps, bool calcFps,
+                          const std::string& modelName,
+                          float cpuLoad,
+                          float fontScale = 1.0f)
+{
+    // 배경: background image or solid color
+    const cv::Mat& bgImg = getSidebarBg(sidebarW, boardH);
+    if(!bgImg.empty()) {
+        cv::Rect roi(sidebarX, 0, sidebarW, boardH);
+        bgImg.copyTo(frame(roi));
+    } else {
+        cv::rectangle(frame,
+                      cv::Point(sidebarX, 0), cv::Point(sidebarX + sidebarW, boardH),
+                      cv::Scalar(15, 15, 15), cv::FILLED);
+    }
+
+    int x  = sidebarX + 8;
+    int y  = 15;
+    int fw = sidebarW - 16;  // 사용 가능한 폭
+
+    // Skip rendering if sidebar is too small
+    if(fw <= 0 || boardH < 200) return;
+
+    // Get FreeType instance (falls back to cv::putText if unavailable)
+#ifdef HAVE_OPENCV_FREETYPE
+    auto ft2 = getFreeType();
+    bool useFreeType = !ft2.empty();
+#else
+    bool useFreeType = false;
+#endif
+
+    // --- Resolution-proportional font heights (pixels), scaled by fontScale ---
+    float fs = std::max(0.3f, fontScale);  // clamp minimum
+    int labelFontH   = (int)(boardH * 0.013 * fs);
+    int valueFontH   = (int)(boardH * 0.021 * fs);
+    int titleFontH   = (int)(boardH * 0.016 * fs);
+    int exitFontH    = (int)(boardH * 0.018 * fs);
+    int taglineFontH = (int)(boardH * 0.010 * fs);
+
+    int labelStep = (int)(boardH * 0.030 * fs);
+    int valueStep = (int)(boardH * 0.042 * fs);
+    int sectionGap = (int)(boardH * 0.024 * fs);
+
+    int lineThick = std::max(1, (int)(boardH * 0.0010));
+
+    // Helper: get text size using FreeType or fallback to Hershey
+    auto ftGetSize = [&](const std::string& text, int fontH) -> cv::Size {
+#ifdef HAVE_OPENCV_FREETYPE
+        if(useFreeType) {
+            int bl = 0;
+            return ft2->getTextSize(text, fontH, -1, &bl);
+        }
+#endif
+        int bl = 0;
+        double scale = fontH / 22.0;
+        return cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, scale, 1, &bl);
+    };
+
+    auto ftPutText = [&](const std::string& text, cv::Point org, int fontH, cv::Scalar color, int thick = -1) {
+#ifdef HAVE_OPENCV_FREETYPE
+        if(useFreeType) {
+            ft2->putText(frame, text, org, fontH, color, thick, cv::LINE_AA, true);
+            return;
+        }
+#endif
+        double scale = fontH / 22.0;
+        cv::putText(frame, text, org, cv::FONT_HERSHEY_SIMPLEX, scale, color, std::max(1, (int)(scale * 2)), cv::LINE_AA);
+    };
+
+    // EXIT button (small, top-right corner)
+    int exitBtnW = (int)(fw * 0.35);
+    int exitBtnH = (int)(boardH * 0.020);
+    int exitBtnX = x + fw - exitBtnW;
+    int exitBtnY = 5;
+    g_exitBtnRect = cv::Rect(exitBtnX, exitBtnY, exitBtnW, exitBtnH);
+    cv::rectangle(frame, g_exitBtnRect, cv::Scalar(40, 40, 180), cv::FILLED);
+    {
+        int eFontH = (int)(exitFontH * 0.65);
+        auto tsz = ftGetSize("EXIT", eFontH);
+        ftPutText("EXIT",
+                  cv::Point(exitBtnX + (exitBtnW - tsz.width) / 2, exitBtnY + (exitBtnH + tsz.height) / 2),
+                  eFontH, cv::Scalar(255, 255, 255));
+    }
+    y = exitBtnY + exitBtnH + (int)(boardH * 0.010);
+
+    // Tagline
+    {
+        auto sz1 = ftGetSize("Edge AI for", taglineFontH);
+        ftPutText("Edge AI for",
+                  cv::Point(x + (fw - sz1.width) / 2, y + sz1.height),
+                  taglineFontH, cv::Scalar(60, 60, 60));
+        y += sz1.height + (int)(boardH * 0.004);
+        int tagline2H = (int)(taglineFontH * 0.85);
+        auto sz2 = ftGetSize("Everyone & Everywhere", tagline2H);
+        ftPutText("Everyone & Everywhere",
+                  cv::Point(x + (fw - sz2.width) / 2, y + sz2.height),
+                  tagline2H, cv::Scalar(60, 60, 60));
+        y += sz2.height + (int)(boardH * 0.010);
+    }
+
+    // Separator
+    cv::line(frame, cv::Point(x, y), cv::Point(x + fw, y), cv::Scalar(50, 50, 50), lineThick);
+    y += sectionGap;
+
+    // "LIVE STATUS" title
+    {
+        auto tsz = ftGetSize("LIVE STATUS", titleFontH);
+        ftPutText("LIVE STATUS",
+                  cv::Point(x + (fw - tsz.width) / 2, y + tsz.height),
+                  titleFontH, cv::Scalar(255, 180, 50));
+        y += tsz.height + (int)(boardH * 0.010);
+    }
+
+    cv::line(frame, cv::Point(x, y), cv::Point(x + fw, y), cv::Scalar(50, 50, 50), lineThick);
+    y += sectionGap;
+
+    // Helper: shrink font height if text exceeds available width
+    auto fitFontH = [&](const std::string& text, int fontH) -> int {
+        auto sz = ftGetSize(text, fontH);
+        if(sz.width > fw && sz.width > 0)
+            return std::max(8, fontH * fw / sz.width);
+        return fontH;
+    };
+
+    // Stats item render lambda
+    auto drawStat = [&](const std::string& label, const std::string& value)
+    {
+        int lh = fitFontH(label, labelFontH);
+        auto lsz = ftGetSize(label, lh);
+        ftPutText(label,
+                  cv::Point(x + (fw - lsz.width) / 2, y + lsz.height),
+                  lh, cv::Scalar(130, 130, 130));
+        y += labelStep;
+
+        int vh = fitFontH(value, valueFontH);
+        auto vsz = ftGetSize(value, vh);
+        ftPutText(value,
+                  cv::Point(x + (fw - vsz.width) / 2, y + vsz.height),
+                  vh, cv::Scalar(220, 220, 220));
+        y += valueStep;
+    };
+
+    char buf[64];
+    drawStat("ACTIVE STREAMS", std::to_string(activeStreams));
+    drawStat("DEEPX DEVICES",  std::to_string(numDevices));
+
+    if(calcFps)
+    {
+        snprintf(buf, sizeof(buf), "%.1f", totalFps);
+        drawStat("TOTAL FPS", buf);
+        float avg = (activeStreams > 0) ? totalFps / activeStreams : 0.f;
+        snprintf(buf, sizeof(buf), "%.1f", avg);
+        drawStat("AVG FPS/STREAM", buf);
+    }
+    else
+    {
+        drawStat("TOTAL FPS",     "-");
+        drawStat("AVG FPS/STREAM", "-");
+    }
+
+    // Format model name: remove numeric-only segments (resolution), uppercase
+    // e.g. "yolov5s_512_ppu" -> "YOLOV5S PPU", "yolov8_640" -> "YOLOV8"
+    std::string displayModel;
+    {
+        std::string tmp = modelName;
+        // Split by '_', keep only non-pure-numeric segments
+        std::string seg;
+        for(size_t i = 0; i <= tmp.size(); i++) {
+            if(i == tmp.size() || tmp[i] == '_') {
+                if(!seg.empty()) {
+                    bool allDigit = true;
+                    for(char c : seg) { if(!std::isdigit(c)) { allDigit = false; break; } }
+                    if(!allDigit) {
+                        if(!displayModel.empty()) displayModel += ' ';
+                        displayModel += seg;
+                    }
+                }
+                seg.clear();
+            } else {
+                seg += std::toupper(tmp[i]);
+            }
+        }
+    }
+    // MODEL - value uses smaller font since model names can be long
+    {
+        int lh = fitFontH("MODEL", labelFontH);
+        auto lsz = ftGetSize("MODEL", lh);
+        ftPutText("MODEL",
+                  cv::Point(x + (fw - lsz.width) / 2, y + lsz.height),
+                  lh, cv::Scalar(130, 130, 130));
+        y += labelStep;
+
+        int modelFontH = (int)(valueFontH * 0.7);
+        int mh = fitFontH(displayModel, modelFontH);
+        auto msz = ftGetSize(displayModel, mh);
+        ftPutText(displayModel,
+                  cv::Point(x + (fw - msz.width) / 2, y + msz.height),
+                  mh, cv::Scalar(220, 220, 220));
+        y += valueStep;
+    }
+
+    snprintf(buf, sizeof(buf), "%.1f%%", cpuLoad);
+    drawStat("CPU LOAD", buf);
+
+    float npuTemp = getNpuAvgTemp(numDevices);
+    if(npuTemp > 0.f) {
+        if(useFreeType)
+            snprintf(buf, sizeof(buf), "%.0f\xC2\xB0""C", npuTemp);  // UTF-8 degree sign
+        else
+            snprintf(buf, sizeof(buf), "%.0f'C", npuTemp);
+        drawStat("NPU TEMP", buf);
+    }
+}
+
 static int devideBoard(int numImages)
 {
     return (int)ceil(sqrt(numImages));
@@ -281,8 +678,6 @@ DXRT_TRY_CATCH_BEGIN
     std::string configPath = "";
     double frameCount = 0.0, window_size = 60.0;
     bool loggingVersion = false;
-    char mainCaption[100];
-    char subCaption[100];
 
     AppConfig appConfig;
 
@@ -290,7 +685,6 @@ DXRT_TRY_CATCH_BEGIN
     options.add_options()
         ("c, config", "(* required) use config json file for run application", cxxopts::value<std::string>(configPath))
         ("t, test", "test mode", cxxopts::value<bool>(loggingVersion)->default_value("false"))
-        ("no-display", "run without display output (headless mode)", cxxopts::value<bool>(g_no_display)->default_value("false"))
         ("window_size", "FPS by average over the last {window_size} seconds (default: 60)", cxxopts::value<double>(window_size)->default_value("60"))
         ("h, help", "print usage")
     ;
@@ -319,10 +713,25 @@ DXRT_TRY_CATCH_BEGIN
     const int BOARD_WIDTH = appConfig.board_width;
     const int BOARD_HEIGHT = appConfig.board_height;
 
-    int div = devideBoard(appConfig.video_sources.size());
-    LOG_VALUE(div);
-    int divWidth = BOARD_WIDTH / div;
-    int divHeight = BOARD_HEIGHT / div;
+    // 사이드바 레이아웃 (is_show_fps가 true면 우측 15% 사이드바 사용)
+    const int SIDEBAR_WIDTH = appConfig.is_show_fps ? (int)(BOARD_WIDTH * 0.12) : 0;
+    const int GRID_WIDTH = BOARD_WIDTH - SIDEBAR_WIDTH;
+
+    // 그리드 크기 결정: JSON에 명시되면 사용, 아니면 자동(sqrt)
+    int grid_cols, grid_rows;
+    if(appConfig.grid_cols > 0 && appConfig.grid_rows > 0)
+    {
+        grid_cols = appConfig.grid_cols;
+        grid_rows = appConfig.grid_rows;
+    }
+    else
+    {
+        int n = (int)appConfig.video_sources.size();
+        grid_cols = (int)ceil(sqrt((double)n));
+        grid_rows = (grid_cols > 0) ? (int)ceil((double)n / grid_cols) : 1;
+    }
+    int divWidth  = GRID_WIDTH  / grid_cols;
+    int divHeight = BOARD_HEIGHT / grid_rows;
     if(appConfig.is_expand_mode && appConfig.video_sources.size()!=33 && appConfig.video_sources.size()!=73 && appConfig.video_sources.size()!= 61 && appConfig.video_sources.size()!=41) {
         appConfig.is_expand_mode = false;
     }
@@ -396,19 +805,18 @@ DXRT_TRY_CATCH_BEGIN
             }
 	}
             
-	  
 	   if( i == (int)appConfig.video_sources.size() - 1){ 
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
                         ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                        divWidth*Window_scale, divHeight*Window_scale, divWidth*(position_index%div), divHeight*(position_index/div), appConfig.pre_saved_frame_count[i]
+                        divWidth*Window_scale, divHeight*Window_scale, divWidth*(position_index%grid_cols), divHeight*(position_index/grid_cols), appConfig.pre_saved_frame_count[i]
                     ) 
                 );
 	   } else {
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
                         ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                        divWidth, divHeight, divWidth*(position_index%div), divHeight*(position_index/div), appConfig.pre_saved_frame_count[i]
+                        divWidth, divHeight, divWidth*(position_index%grid_cols), divHeight*(position_index/grid_cols), appConfig.pre_saved_frame_count[i]
                     ) 
                 );
 	    }
@@ -422,18 +830,18 @@ DXRT_TRY_CATCH_BEGIN
             apps.emplace_back(
                 std::make_shared<ObjectDetection>(
                     ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                    divWidth, divHeight, divWidth*(i%div), divHeight*(i/div), appConfig.pre_saved_frame_count[i]
+                    divWidth, divHeight, divWidth*(i%grid_cols), divHeight*(i/grid_cols), appConfig.pre_saved_frame_count[i]
                 ) 
             );
             std::cout << *apps.back() << std::endl;
         }
         if(appConfig.is_fill_blank && !appConfig.is_expand_mode)
         {
-            for(int i=appConfig.video_sources.size();i<div*div;i++)
+            for(int i=appConfig.video_sources.size();i<grid_cols*grid_rows;i++)
             {
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
-                    ie, i, divWidth, divHeight, divWidth*(i%div), divHeight*(i/div)
+                    ie, i, divWidth, divHeight, divWidth*(i%grid_cols), divHeight*(i/grid_cols)
                     )
                 );
             }
@@ -451,11 +859,17 @@ DXRT_TRY_CATCH_BEGIN
     ie->RegisterCallback(postProcCallBack);
 
 #if !__riscv
-    if (!g_no_display) {
-        cv::namedWindow(DISPLAY_WINDOW_NAME, cv::WINDOW_NORMAL);
+    cv::namedWindow(DISPLAY_WINDOW_NAME, cv::WINDOW_NORMAL);
+    if(appConfig.is_fullsize_mode)
+    {
         cv::setWindowProperty(DISPLAY_WINDOW_NAME, cv::WND_PROP_FULLSCREEN, cv::WINDOW_FULLSCREEN);
-        cv::moveWindow(DISPLAY_WINDOW_NAME, 0, 0);
     }
+    else
+    {
+        cv::resizeWindow(DISPLAY_WINDOW_NAME, BOARD_WIDTH, BOARD_HEIGHT);
+    }
+    cv::moveWindow(DISPLAY_WINDOW_NAME, 0, 0);
+    cv::setMouseCallback(DISPLAY_WINDOW_NAME, onMouseCallback, nullptr);
 #endif
 
     for(auto &app:apps)
@@ -595,15 +1009,15 @@ DXRT_TRY_CATCH_BEGIN
         
         if(appConfig.is_show_fps)
         {
-            cv::rectangle(outFrame, cv::Point(0, 0), cv::Point(500, 50), cv::Scalar(0, 0, 255), cv::FILLED);
-            snprintf(mainCaption, sizeof(mainCaption), " %dch Real-time Processing ",(int)std::min((size_t)apps.size(), (size_t)INT_MAX));
-            cv::putText(outFrame, mainCaption, cv::Point(0, 35), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
-            cv::rectangle(outFrame, cv::Point(500, 0), cv::Point(BOARD_WIDTH, 50), cv::Scalar(0, 0, 0), cv::FILLED);
-            if(calcFps)
-                snprintf(subCaption, sizeof(subCaption), "        AI Model : %s        AI Performance : %.2f FPS ", appConfig.model_name.c_str(), resultFps);
-            else
-                snprintf(subCaption, sizeof(subCaption), "        AI Model : %s        AI Performance :       FPS ", appConfig.model_name.c_str());
-            cv::putText(outFrame, subCaption, cv::Point(500, 35), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
+            float cpuLoad = getCpuLoad();
+            renderSidebar(outFrame,
+                          GRID_WIDTH, SIDEBAR_WIDTH, BOARD_HEIGHT,
+                          (int)appConfig.video_sources.size(),
+                          appConfig.num_devices,
+                          resultFps, calcFps,
+                          appConfig.model_name,
+                          cpuLoad,
+                          appConfig.sidebar_font_scale);
         }
         sl.frameNumber = std::min(allFrameCount, (uint64_t)UINT_MAX);  // 오버플로우 방지
         sl.runningTime = duration;
@@ -618,15 +1032,11 @@ DXRT_TRY_CATCH_BEGIN
         std::cout << "press 'q' and enter to exit. " << std::endl;
         int key = getchar();
 #else
-        int key = -1;
-        if (!g_no_display) {
-            cv::imshow(DISPLAY_WINDOW_NAME, outFrame);
-            key = cv::waitKey(1);
-        } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        cv::imshow(DISPLAY_WINDOW_NAME, outFrame);
+
+        int key = cv::waitKey(1);
 #endif
-        if(key == 0x1B || key == 0x71) //'ESC'
+        if(key == 0x1B || key == 0x71 || g_exitRequested) //'ESC' or 'q' or EXIT button
         {
             sl.threadStatus.store(-1);
             for(auto &app:apps)

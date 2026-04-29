@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <omp.h>
 #include "nms.h"
 
 static bool compare(BoundingBox &r1, BoundingBox &r2) 
@@ -77,12 +78,23 @@ void Nms(
     int startClass
 )
 {
-    for(int cls=startClass;cls<static_cast<int>(numClass);cls++)
+    int totalClasses = static_cast<int>(numClass) - startClass;
+    std::vector<std::vector<BoundingBox>> perClassResults(totalClasses);
+
+    #pragma omp parallel for schedule(dynamic)
+    for(int cls = startClass; cls < static_cast<int>(numClass); cls++)
     {
-        NmsOneClass(cls, ClassNames, ScoreIndices, Boxes, Keypoints, IouThreshold, Result);
+        NmsOneClass(cls, ClassNames, ScoreIndices, Boxes, Keypoints,
+                    IouThreshold, perClassResults[cls - startClass]);
     }
+
+    for(auto &pcr : perClassResults)
+    {
+        Result.insert(Result.end(), pcr.begin(), pcr.end());
+    }
+
     sort(Result.begin(), Result.end(), compare);
-    if(numDetectTotal>0 && (int)Result.size()>numDetectTotal)
+    if(numDetectTotal > 0 && (int)Result.size() > numDetectTotal)
     {
         Result.resize(numDetectTotal);
     }

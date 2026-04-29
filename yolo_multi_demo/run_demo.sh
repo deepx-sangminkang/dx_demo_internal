@@ -1,31 +1,46 @@
 #!/bin/bash
 SCRIPT_DIR=$(realpath "$(dirname "$0")")
+DX_DEMO_PATH=$(realpath -s "${SCRIPT_DIR}")
 
-source "${SCRIPT_DIR}/scripts/color_env.sh"
-source "${SCRIPT_DIR}/scripts/common_util.sh"
+# color env settings
+source "${DX_DEMO_PATH}/scripts/color_env.sh"
+source "${DX_DEMO_PATH}/scripts/common_util.sh"
 
-pushd "$SCRIPT_DIR" > /dev/null
+pushd $DX_DEMO_PATH
 
-# Run install.sh if binary not yet present
-if [ ! -f "./bin/yolo_multi_demo" ]; then
-    print_colored "yolo_multi_demo not found. Running install.sh..." "INFO"
-    bash "${SCRIPT_DIR}/install.sh" || { print_colored "install.sh failed." "ERROR"; exit 1; }
+print_colored "DX_DEMO_PATH: $DX_DEMO_PATH" "INFO"
+
+# Check if bin directory exists and contains files
+if [ ! -d "./bin" ] || [ -z "$(ls -A ./bin 2>/dev/null)" ]; then
+    print_colored "yolo_multi_demo is not built. Building first before running the demo." "INFO"
+    ./build.sh
 fi
 
-ASSETS="${SCRIPT_DIR}/assets"
-if [ ! -d "${ASSETS}/models" ] || [ ! -d "${ASSETS}/videos" ]; then
-    print_colored "Assets not found. Running setup.sh..." "INFO"
-    bash "${SCRIPT_DIR}/setup.sh" || { print_colored "setup.sh failed." "ERROR"; exit 1; }
+check_valid_dir_or_symlink() {
+    local path="$1"
+    if [ -d "$path" ] || { [ -L "$path" ] && [ -d "$(readlink -f "$path")" ]; }; then
+        return 0
+    else
+        return 1
+    fi
+}
+
+if check_valid_dir_or_symlink "./assets/models" && check_valid_dir_or_symlink "./assets/videos"; then
+    print_colored "Models and Videos directory already exists. Skipping download." "INFO"
+else
+    print_colored "Models and Videos not found. Downloading now via setup.sh..." "INFO"
+    ./setup.sh --force
 fi
 
-EXAMPLE="${SCRIPT_DIR}/config"
+EXAMPLE="${DX_DEMO_PATH}/config"
 
-BIN="${SCRIPT_DIR}/bin/yolo_multi_demo"
+BIN="${DX_DEMO_PATH}/bin/yolo_multi_demo"
 
 print_colored "Press ESC or Q to stop the demo." "INFO"
 
 echo "0: Multi-Channel Object Detection (YOLOv5)"
 echo "1: Multi-Channel Object Detection With PPU (YOLOv5-512)"
+echo "2: Multi-Channel with Mixed Input Sources"
 
 prompt="Which demo do you want to run? (default:0): "
 printf "%s" "$prompt"
@@ -50,6 +65,7 @@ fi
 case $select in
     0) "$BIN" -c "${EXAMPLE}/yolo_multi_demo.json";;
     1) "$BIN" -c "${EXAMPLE}/ppu_yolo_multi_demo.json";;
+    2) "$BIN" -c "${EXAMPLE}/yolo_multi_input_source_demo.json";;
     *) print_colored "Invalid selection: $select" "ERROR"; exit 1;;
 esac
 

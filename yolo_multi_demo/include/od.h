@@ -41,14 +41,14 @@ public:
     std::string &Name();
     void Toggle();
     void PostProc(std::vector<std::shared_ptr<dxrt::Tensor>>&);
-    dxapp::common::DetectObject GetScalingBBox(std::vector<BoundingBox>& bboxes);
+    dxdemo::common::DetectObject GetScalingBBox(std::vector<BoundingBox>& bboxes);
     friend std::ostream& operator<<(std::ostream&, const ObjectDetection&);
 private:
     std::shared_ptr<dxrt::InferenceEngine> _ie;
     dxrt::Profiler &_profiler;
     VideoStream _vStream;
-    dxapp::common::Size_f _postprocPaddedSize;
-    dxapp::common::Size_f _postprocScaleRatio;
+    dxdemo::common::Size_f _postprocPaddedSize;
+    dxdemo::common::Size_f _postprocScaleRatio;
     std::string _name;
     int _channel;
     int _targetFps = 30;
@@ -76,6 +76,7 @@ private:
     cv::VideoCapture _cap;
     std::vector<cv::Mat> _dest;
     cv::Mat _resultFrame;
+    cv::Mat _displayFrame;
 
     cv::Mat _logo;
     std::thread _thread;

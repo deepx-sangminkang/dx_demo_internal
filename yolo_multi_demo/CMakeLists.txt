@@ -31,7 +31,8 @@ if(GST_VAAPI_FOUND EQUAL 0)
     add_definitions(-DUSE_VAAPI)
 endif()
 
-add_compile_options(-W -Wall -pthread -fstrict-volatile-bitfields -fPIC)
+add_compile_options(-W -Wall -pthread -fstrict-volatile-bitfields -fPIC -march=native -fopenmp)
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fopenmp")
 if(ENABLE_DEBUG_INFO)
     add_compile_options(-g -rdynamic)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -39,6 +40,16 @@ endif()
 
 add_dxrt_lib()
 add_opencv()
+
+# Check for OpenCV freetype contrib module
+if(TARGET opencv_freetype OR OpenCV_freetype_FOUND OR "opencv_freetype" IN_LIST OpenCV_LIBS)
+  set(HAVE_OPENCV_FREETYPE TRUE)
+else()
+  find_library(_opencv_freetype_lib NAMES opencv_freetype PATHS ${OpenCV_INSTALL_PATH}/lib NO_DEFAULT_PATH)
+  if(_opencv_freetype_lib)
+    set(HAVE_OPENCV_FREETYPE TRUE)
+  endif()
+endif()
 
 set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/src/demo_utils)
 set(DEMO_UTILS_SRC
@@ -69,5 +80,9 @@ target_include_directories(yolo_multi_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/
 )
 target_link_libraries(yolo_multi_demo ${link_libs} ${STD_FS_LIB})
+
+if(HAVE_OPENCV_FREETYPE)
+  target_compile_definitions(yolo_multi_demo PRIVATE HAVE_OPENCV_FREETYPE)
+endif()
 
 install(TARGETS yolo_multi_demo DESTINATION bin)
