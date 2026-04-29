@@ -11,7 +11,6 @@
         [ "./assets/videos/codec_test_clip_h264_16Mbps.mp4", "offline", 60 ],
         [ "./assets/videos/codec_test_clip_h265_8Mbps.mp4", "offline", 60 ],
         [ "./assets/videos/blackbox-city-road.mp4", "offline", 60 ],
-        [ "./assets/videos/cctv-city-road.mov", "offline", 60 ],
         [ "./assets/videos/cctv-city-road.mov", "offline", 60 ]
     ],
 

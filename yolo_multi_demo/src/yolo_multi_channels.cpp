@@ -736,8 +736,9 @@ DXRT_TRY_CATCH_BEGIN
         appConfig.is_expand_mode = false;
     }
     cv::Mat outFrame = cv::Mat(cv::Size(BOARD_WIDTH, BOARD_HEIGHT), CV_8UC3, cv::Scalar(0, 0, 0));
-    
-    auto ie = std::make_shared<dxrt::InferenceEngine>(appConfig.model_path);
+    auto io = dxrt::InferenceOption();
+    io.useORT = false;
+    auto ie = std::make_shared<dxrt::InferenceEngine>(appConfig.model_path, io);
     if(!(dxdemo::common::minversionforRTandCompiler(ie.get()) || ie.get()->IsPPU()))
     {
         std::cerr << "[DXDEMO] [ER] The version of the compiled model is not compatible with the version of the runtime. Please compile the model again." << std::endl;

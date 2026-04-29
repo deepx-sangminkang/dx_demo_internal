@@ -50,4 +50,4 @@ cd <demo_directory>
 ![yolo_demo](yolo_demo/img/yolo_demo_yolov7_screenshot.png)
 
 ### yolo_multi_demo
-![yolo_multi_demo](yolo_multi_demo/img/yolo_multi_demo_screenshot.png)
+![yolo_multi_demo](yolo_multi_demo/img/yolo_multi_demo_with_ppu_screenshot.png)
