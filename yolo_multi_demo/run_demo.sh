@@ -40,6 +40,7 @@ print_colored "Press ESC or Q to stop the demo." "INFO"
 
 echo "0: Multi-Channel Object Detection (YOLOv5)"
 echo "1: Multi-Channel Object Detection With PPU (YOLOv5-512)"
+echo "2: Multi-Channel 100ch Object Detection With PPU (YOLOv5-512)"
 
 prompt="Which demo do you want to run? (default:0): "
 printf "%s" "$prompt"
@@ -64,6 +65,7 @@ fi
 case $select in
     0) "$BIN" -c "${EXAMPLE}/yolo_multi_demo.json";;
     1) "$BIN" -c "${EXAMPLE}/ppu_yolo_multi_demo.json";;
+    2) "$BIN" -c "${EXAMPLE}/ppu_yolo_multi_100channel_demo.json";;
     *) print_colored "Invalid selection: $select" "ERROR"; exit 1;;
 esac
 

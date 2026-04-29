@@ -12,6 +12,7 @@
 
 - `0`: `config/yolo_multi_demo.json`
 - `1`: `config/ppu_yolo_multi_demo.json`
+- `2`: `config/ppu_yolo_multi_100channel_demo.json`
 
 ## 실행 방법
 
@@ -43,3 +44,7 @@ cd yolo_multi_demo
 **1: Multi Channel Object Detection With PPU**
 
 ![yolo_multi_demo_with_ppu](img/yolo_multi_demo_with_ppu_screenshot.png)
+
+**2: Multi Channel 100ch Object Detection With PPU**
+
+![yolo_multi_demo_100channel_with_ppu](img/yolo_multi_demo_100channel_with_ppu_screenshot.png)
