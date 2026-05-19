@@ -1,8 +1,77 @@
 #include "od.h"
 #include "yolo.h"
 #include <utils/common_util.hpp>
+#include <algorithm>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <linux/videodev2.h>
+#endif
 
 extern YoloParam yoloParam;
+
+#ifdef __linux__
+namespace {
+struct CamMode { int w, h, fps; uint32_t pixfmt; };
+
+// V4L2 로 /dev/videoN 의 지원 모드를 enumerate 하여 CPU 부하가 가장 낮은
+// 모드를 선택한다.
+//   1순위: width≥640, height≥360, fps≥15 (추론에 충분한 최소 화질)
+//   2순위: 면적 작은 순 (USB 대역폭/디코드 비용 ↓)
+//   3순위: YUYV > MJPG (JPEG 디코드 CPU 절약)
+static bool selectOptimalCameraMode(const std::string& devPath, CamMode& out)
+{
+    int fd = ::open(devPath.c_str(), O_RDWR | O_NONBLOCK);
+    if(fd < 0) return false;
+
+    std::vector<CamMode> modes;
+    v4l2_fmtdesc fmt{};
+    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    for(fmt.index = 0; ioctl(fd, VIDIOC_ENUM_FMT, &fmt) == 0; fmt.index++)
+    {
+        if(fmt.pixelformat != V4L2_PIX_FMT_YUYV
+           && fmt.pixelformat != V4L2_PIX_FMT_MJPEG)
+            continue;
+        v4l2_frmsizeenum fs{};
+        fs.pixel_format = fmt.pixelformat;
+        for(fs.index = 0; ioctl(fd, VIDIOC_ENUM_FRAMESIZES, &fs) == 0; fs.index++)
+        {
+            if(fs.type != V4L2_FRMSIZE_TYPE_DISCRETE) continue;
+            int w = (int)fs.discrete.width;
+            int h = (int)fs.discrete.height;
+            v4l2_frmivalenum fi{};
+            fi.pixel_format = fmt.pixelformat;
+            fi.width = w; fi.height = h;
+            int bestFps = 0;
+            for(fi.index = 0; ioctl(fd, VIDIOC_ENUM_FRAMEINTERVALS, &fi) == 0; fi.index++)
+            {
+                if(fi.type != V4L2_FRMIVAL_TYPE_DISCRETE) continue;
+                unsigned int n = std::max((unsigned int)1, fi.discrete.numerator);
+                int fps = (int)(fi.discrete.denominator / n);
+                if(fps > bestFps) bestFps = fps;
+            }
+            if(bestFps > 0) modes.push_back({w, h, bestFps, fmt.pixelformat});
+        }
+    }
+    ::close(fd);
+    if(modes.empty()) return false;
+
+    std::sort(modes.begin(), modes.end(), [](const CamMode& a, const CamMode& b){
+        bool aOK = (a.w >= 640 && a.h >= 360 && a.fps >= 15);
+        bool bOK = (b.w >= 640 && b.h >= 360 && b.fps >= 15);
+        if(aOK != bOK) return aOK;
+        long aA = (long)a.w * a.h, bA = (long)b.w * b.h;
+        if(aA != bA) return aA < bA;
+        if(a.pixfmt != b.pixfmt) return a.pixfmt == V4L2_PIX_FMT_YUYV;
+        return a.fps > b.fps;
+    });
+    out = modes.front();
+    return true;
+}
+} // namespace
+#endif
 
 ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, std::pair<std::string, std::string> &videoSrc, int channel, 
         int width, int height, int destWidth, int destHeight,
@@ -14,6 +83,10 @@ ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, std:
     AppInputType inputType = AppInputType::VIDEO;
     if(_videoSrc.second == "camera")
         inputType = AppInputType::CAMERA;
+    else if(_videoSrc.second == "camera_image")
+        inputType = AppInputType::IMAGE;        // 카메라 강조 UI 테스트용 (이미지)
+    else if(_videoSrc.second == "camera_video")
+        inputType = AppInputType::VIDEO;        // 카메라 강조 UI 테스트용 (비디오)
     else if(_videoSrc.second == "image")
         inputType = AppInputType::IMAGE;
     else if(_videoSrc.second == "rtsp")
@@ -28,7 +101,25 @@ ObjectDetection::ObjectDetection(std::shared_ptr<dxrt::InferenceEngine> ie, std:
     auto npuShape = dxdemo::common::Size((int)inputShape[1],(int)inputShape[1]);
     auto dstShape = dxdemo::common::Size(_destWidth, _destHeight);
 
-    _vStream = VideoStream(inputType, _videoSrc.first, numFrames, npuShape, AppInputFormat::IMAGE_BGR, dstShape, _ie);
+    int camW = 1280, camH = 720, camFps = 30;
+#ifdef __linux__
+    if(inputType == AppInputType::CAMERA
+       && _videoSrc.first.find("/dev/video") != std::string::npos)
+    {
+        CamMode m;
+        if(selectOptimalCameraMode(_videoSrc.first, m))
+        {
+            camW = m.w; camH = m.h;
+            camFps = std::min(30, m.fps);
+            std::cout << "[Camera] Auto-selected mode for " << _videoSrc.first
+                      << ": " << camW << "x" << camH << " @ " << camFps << "fps "
+                      << (m.pixfmt == V4L2_PIX_FMT_YUYV ? "(YUYV)" : "(MJPG)")
+                      << std::endl;
+        }
+    }
+#endif
+
+    _vStream = VideoStream(inputType, _videoSrc.first, numFrames, npuShape, AppInputFormat::IMAGE_BGR, dstShape, _ie, camFps, camW, camH);
     auto srcShape = _vStream._srcSize;
     _srcWidth = srcShape._width;
     _srcHeight = srcShape._height;
@@ -155,9 +246,50 @@ void ObjectDetection::threadFunc(int period)
         cv::rectangle(member_temp, cv::Point(0, 0), cv::Point(230, 34), cv::Scalar(0, 0, 0), cv::FILLED);
         cv::putText(member_temp, caption, cv::Point(56, 21), 0, 0.7, cv::Scalar(255,255,255), 2, cv::LINE_AA);
 #else
-        cv::rectangle(member_temp, cv::Point(0, 0), cv::Point(40, 20), cv::Scalar(0, 0, 0), cv::FILLED);
+        {
+            const int frameW = member_temp.cols;
+            const int frameH = member_temp.rows;
+
+            std::string chLabel = "CH " + std::to_string(_channel);
+
+            int badgeH = std::max(22, (int)(frameH * 0.055));
+            double fontScale = badgeH * 0.028;
+            int textThick = std::max(1, (int)(badgeH / 14));
+            int baseLine = 0;
+            cv::Size textSize = cv::getTextSize(chLabel, cv::FONT_HERSHEY_DUPLEX,
+                                                fontScale, textThick, &baseLine);
+
+            int padX = std::max(8, badgeH / 2);
+            int accentW = std::max(3, badgeH / 8);
+            int badgeW = accentW + padX + textSize.width + padX;
+            int margin = std::max(6, (int)(frameH * 0.012));
+
+            badgeW = std::min(badgeW, std::max(0, frameW - margin * 2));
+            badgeH = std::min(badgeH, std::max(0, frameH - margin * 2));
+            if(badgeW > 0 && badgeH > 0)
+            {
+                cv::Rect badgeRect(margin, margin, badgeW, badgeH);
+
+                // 반투명 어두운 배경 (가독성)
+                cv::Mat badgeRoi = member_temp(badgeRect);
+                cv::Mat overlay(badgeRoi.size(), badgeRoi.type(), cv::Scalar(0, 0, 0));
+                cv::addWeighted(overlay, 0.55, badgeRoi, 0.45, 0.0, badgeRoi);
+
+                // 좌측 액센트 바 (빨강)
+                cv::rectangle(member_temp,
+                              cv::Rect(badgeRect.x, badgeRect.y, accentW, badgeRect.height),
+                              cv::Scalar(0, 0, 255), cv::FILLED);
+
+                // 채널 텍스트
+                cv::Point textOrg(badgeRect.x + accentW + padX,
+                                  badgeRect.y + (badgeRect.height + textSize.height) / 2 - 1);
+                cv::putText(member_temp, chLabel, textOrg,
+                            cv::FONT_HERSHEY_DUPLEX, fontScale,
+                            cv::Scalar(255, 255, 255), textThick, cv::LINE_AA);
+
+            }
+        }
 #endif
-        cv::putText(member_temp, std::to_string(_channel), cv::Point(5, 15), cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
 
         
         _inferenceTime = _ie->GetNpuInferenceTime();

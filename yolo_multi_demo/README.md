@@ -34,6 +34,25 @@ cd yolo_multi_demo
 ## 종료 방법
 
 - 실행 중 `ESC` 또는 `Q` 키를 누르면 종료할 수 있습니다.
+- 실행 중 `M` 키를 누르면 사이드바의 CPU LOAD / NPU TEMP 표시를 토글할 수 있습니다 (기본 OFF).
+
+## 카메라 메인 창 합치기 (Camera Expand Layout)
+
+`video_sources`에 카메라 입력(`"camera"`, `"camera_image"`, `"camera_video"` 중 하나)이 포함된 경우, 첫 번째 카메라 채널을 자동으로 **그리드 중앙에 확장 배치**하여 메인 창처럼 강조합니다. 나머지 채널은 주변 셀에 그대로 배치됩니다.
+
+- 확장 영역 크기는 전체 그리드 면적의 약 20% 이내로 자동 계산되며, 다른 입력이 들어갈 셀이 부족하면 점진적으로 축소됩니다 (`scale ≤ floor(sqrt(0.20 × cols × rows))`).
+- 카메라 입력이 들어간 모든 셀에는 시각적 구분을 위해 **노란 테두리**가 그려집니다.
+- `display_config.expand_mode`(특수 채널 수 33/41/61/73용)가 활성화된 경우엔 동작하지 않습니다.
+
+예시 (`video_sources` 일부):
+
+```json
+"video_sources": [
+    [ "0", "camera" ],
+    [ "./assets/videos/cctv-city-road.mov", "offline", 60 ],
+    [ "./assets/videos/dance-group.mov",    "offline", 60 ]
+]
+```
 
 ## 스크린샷
 

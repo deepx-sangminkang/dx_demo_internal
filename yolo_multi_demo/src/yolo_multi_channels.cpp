@@ -14,6 +14,8 @@
 #include <string.h>
 #include <errno.h>
 #include <iostream>
+#include <map>
+#include <vector>
 #include <cxxopts.hpp>
 #include <opencv2/opencv.hpp>
 #ifdef HAVE_OPENCV_FREETYPE
@@ -339,6 +341,42 @@ static float getCpuLoad() { return 0.f; }
 static bool g_exitRequested = false;
 static cv::Rect g_exitBtnRect;
 
+// --- DEEPX 디바이스 표시명 목록 ---
+// dxrt-cli -s 의 "Device N: <variant>" 정보를 기반으로 사용자 친화적인 이름을 만든다.
+// 예) M.2 보드의 M1 칩 → "DX-M1", H1 보드 → "DX-H1 Quattro"
+//     동일 이름의 디바이스가 여러 개면 "DX-M1 * 3" 형태로 묶어서 반환.
+static std::vector<std::string> getDeepxDeviceNames(int numDevices)
+{
+    std::vector<std::string> order;
+    std::map<std::string, int> counts;
+    for(int i = 0; i < numDevices; i++) {
+        std::string name;
+        try {
+            auto status = dxrt::DeviceStatus::GetCurrentStatus(i);
+            std::string board = status.BoardTypeStr();
+            std::string variant = status.DeviceVariantStr();
+            if(board == "H1") name = "DX-H1 Quattro";
+            else if(!variant.empty()) name = "DX-" + variant;
+            else name = "DEEPX DEVICE";
+        } catch(...) {
+            name = "DEEPX DEVICE";
+        }
+        if(counts.find(name) == counts.end()) order.push_back(name);
+        counts[name]++;
+    }
+    // H1 Quattro 보드는 1장 = 4개의 칩으로 카운트되므로 4로 나눈다.
+    auto it = counts.find("DX-H1 Quattro");
+    if(it != counts.end() && it->second >= 4) it->second /= 4;
+
+    std::vector<std::string> result;
+    for(const auto& n : order) {
+        int c = counts[n];
+        if(c <= 1) result.push_back(n);
+        else result.push_back(n + " * " + std::to_string(c));
+    }
+    return result;
+}
+
 // --- NPU average temperature ---
 static float getNpuAvgTemp(int numDevices)
 {
@@ -456,6 +494,7 @@ static void renderSidebar(cv::Mat& frame,
                           float totalFps, bool calcFps,
                           const std::string& modelName,
                           float cpuLoad,
+                          bool showSysStats,
                           float fontScale = 1.0f)
 {
     // 배경: background image or solid color
@@ -492,9 +531,9 @@ static void renderSidebar(cv::Mat& frame,
     int exitFontH    = (int)(boardH * 0.018 * fs);
     int taglineFontH = (int)(boardH * 0.010 * fs);
 
-    int labelStep = (int)(boardH * 0.030 * fs);
-    int valueStep = (int)(boardH * 0.042 * fs);
-    int sectionGap = (int)(boardH * 0.024 * fs);
+    int labelStep = (int)(boardH * 0.034 * fs);
+    int valueStep = (int)(boardH * 0.048 * fs);
+    int sectionGap = (int)(boardH * 0.028 * fs);
 
     int lineThick = std::max(1, (int)(boardH * 0.0010));
 
@@ -597,7 +636,30 @@ static void renderSidebar(cv::Mat& frame,
 
     char buf[64];
     drawStat("ACTIVE STREAMS", std::to_string(activeStreams));
-    drawStat("DEEPX DEVICES",  std::to_string(numDevices));
+
+    // DEEPX DEVICES: numDevices 개수 대신 디바이스 종류명(DX-M1, DX-H1 Quattro 등)을 표시
+    {
+        auto deviceNames = getDeepxDeviceNames(numDevices);
+        if(deviceNames.empty()) deviceNames.push_back(std::to_string(numDevices));
+
+        int lh = fitFontH("DEEPX DEVICES", labelFontH);
+        auto lsz = ftGetSize("DEEPX DEVICES", lh);
+        ftPutText("DEEPX DEVICES",
+                  cv::Point(x + (fw - lsz.width) / 2, y + lsz.height),
+                  lh, cv::Scalar(130, 130, 130));
+        y += labelStep;
+
+        int devFontH = (deviceNames.size() > 1) ? (int)(valueFontH * 0.78) : valueFontH;
+        int devStep  = (deviceNames.size() > 1) ? (int)(valueStep * 0.78) : valueStep;
+        for(size_t k = 0; k < deviceNames.size(); k++) {
+            int vh = fitFontH(deviceNames[k], devFontH);
+            auto vsz = ftGetSize(deviceNames[k], vh);
+            ftPutText(deviceNames[k],
+                      cv::Point(x + (fw - vsz.width) / 2, y + vsz.height),
+                      vh, cv::Scalar(220, 220, 220));
+            y += (k + 1 == deviceNames.size()) ? valueStep : devStep;
+        }
+    }
 
     if(calcFps)
     {
@@ -654,22 +716,119 @@ static void renderSidebar(cv::Mat& frame,
         y += valueStep;
     }
 
-    snprintf(buf, sizeof(buf), "%.1f%%", cpuLoad);
-    drawStat("CPU LOAD", buf);
+    if(showSysStats)
+    {
+        snprintf(buf, sizeof(buf), "%.1f%%", cpuLoad);
+        drawStat("CPU LOAD", buf);
 
-    float npuTemp = getNpuAvgTemp(numDevices);
-    if(npuTemp > 0.f) {
-        if(useFreeType)
-            snprintf(buf, sizeof(buf), "%.0f\xC2\xB0""C", npuTemp);  // UTF-8 degree sign
-        else
-            snprintf(buf, sizeof(buf), "%.0f'C", npuTemp);
-        drawStat("NPU TEMP", buf);
+        float npuTemp = getNpuAvgTemp(numDevices);
+        if(npuTemp > 0.f) {
+            if(useFreeType)
+                snprintf(buf, sizeof(buf), "%.0f\xC2\xB0""C", npuTemp);  // UTF-8 degree sign
+            else
+                snprintf(buf, sizeof(buf), "%.0f'C", npuTemp);
+            drawStat("NPU TEMP", buf);
+        }
     }
 }
 
 static int devideBoard(int numImages)
 {
     return (int)ceil(sqrt(numImages));
+}
+
+// --- 상단 타이틀 바 ---
+// 좌측: 빨간 다각형 + "<N>ch Real-time Processing" (채널 수 강조)
+// 우측: 다크 다각형 + "YOLO Object Detection on <DEVICE> · Single-Chip Multi-Stream AI"
+// 좌/우 경계는 "/" 모양 사선으로 맞물림.
+static void renderTitleBar(cv::Mat& frame, int x, int width, int height,
+                           int numChannels, int numDevices)
+{
+    if(width <= 0 || height <= 0) return;
+
+    // 색상 (BGR)
+    const cv::Scalar COLOR_RED   (40,  40, 210);   // 좌측 강조 박스
+    const cv::Scalar COLOR_DARK  (22,  22,  22);   // 우측 어두운 박스
+    const cv::Scalar COLOR_ACCENT(40,  40, 210);   // 좌/우 사이 스트라이프
+    const cv::Scalar COLOR_TEXT  (245, 245, 245);
+    const cv::Scalar COLOR_SUB   (170, 170, 170);
+
+    // 좌측 빨간 다각형 폭 (그리드 폭의 40%, 슬래시 가운데 기준)
+    int leftW = std::max(1, (int)(width * 0.40));
+    // 빨강과 다크 사이를 가르는 슬래시(/)의 기울기
+    int slant = std::max(6, (int)(height * 0.7));
+
+    // 좌측 빨간 다각형: 우측 가장자리가 "/" 모양으로 기울어진 사각형
+    //   top-right 는 bottom-right 보다 우측으로 slant 만큼 이동
+    int bx = x + leftW - slant / 2;  // 슬래시 가운데가 leftW 위치에 오도록 조정
+    std::vector<cv::Point> leftPoly = {
+        {x,            0},
+        {bx + slant,   0},
+        {bx,           height},
+        {x,            height}
+    };
+    cv::fillPoly(frame, std::vector<std::vector<cv::Point>>{leftPoly}, COLOR_RED, cv::LINE_AA);
+
+    // 우측 다크 다각형: 좌측 가장자리가 빨간 다각형과 맞물리도록 "/" 기울기
+    std::vector<cv::Point> rightPoly = {
+        {bx + slant,   0},
+        {x + width,    0},
+        {x + width,    height},
+        {bx,           height}
+    };
+    cv::fillPoly(frame, std::vector<std::vector<cv::Point>>{rightPoly}, COLOR_DARK, cv::LINE_AA);
+
+    // 텍스트 배치를 위한 사각형 영역 (다각형의 안전 구역)
+    cv::Rect leftRect (x,               0, bx - x,                    height);  // 좌측 빨강 안전영역
+    int rightTextX    = bx + slant;
+    cv::Rect rightRect(rightTextX,      0, x + width - rightTextX,    height);  // 우측 다크 안전영역
+
+    // --- 텍스트 ---
+    std::string leftText  = std::to_string(numChannels) + "ch Real-time Processing";
+    std::string rightText = "YOLO Object Detection - DEEPX NPU Inference";
+
+    int leftFontH  = std::max(12, (int)(height * 0.38));
+    int rightFontH = leftFontH;
+
+    auto drawText = [&](const std::string& text, const cv::Rect& box,
+                        int fontH, cv::Scalar color, bool bold) {
+#ifdef HAVE_OPENCV_FREETYPE
+        auto ft2 = getFreeType();
+        if(!ft2.empty()) {
+            int bl = 0;
+            cv::Size tsz = ft2->getTextSize(text, fontH, -1, &bl);
+            int avail = box.width - 16;
+            if(tsz.width > avail && tsz.width > 0)
+                fontH = std::max(10, fontH * avail / tsz.width);
+            tsz = ft2->getTextSize(text, fontH, -1, &bl);
+            cv::Point org(box.x + (box.width  - tsz.width)  / 2,
+                          box.y + (box.height + tsz.height) / 2 - 2);
+            ft2->putText(frame, text, org, fontH, color, -1, cv::LINE_AA, true);
+            return;
+        }
+#endif
+        double scale = fontH / 22.0;
+        int thick = std::max(1, (int)(scale * (bold ? 2.4 : 1.8)));
+        int bl = 0;
+        cv::Size tsz = cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, scale, thick, &bl);
+        int avail = box.width - 16;
+        if(tsz.width > avail && tsz.width > 0) {
+            scale = scale * avail / tsz.width;
+            tsz = cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, scale, thick, &bl);
+        }
+        cv::Point org(box.x + (box.width  - tsz.width)  / 2,
+                      box.y + (box.height + tsz.height) / 2);
+        cv::putText(frame, text, org, cv::FONT_HERSHEY_SIMPLEX, scale,
+                    color, thick, cv::LINE_AA);
+    };
+
+    drawText(leftText,  leftRect,  leftFontH,  COLOR_TEXT, true);
+    drawText(rightText, rightRect, rightFontH, COLOR_TEXT, true);
+
+    // 하단 1px 라이트 라인으로 그리드와 자연스럽게 구분
+    cv::line(frame, cv::Point(x, height - 1),
+             cv::Point(x + width - 1, height - 1),
+             cv::Scalar(60, 60, 60), 1);
 }
 
 int main(int argc, char *argv[])
@@ -713,6 +872,9 @@ DXRT_TRY_CATCH_BEGIN
     const int BOARD_WIDTH = appConfig.board_width;
     const int BOARD_HEIGHT = appConfig.board_height;
 
+    // 상단 타이틀 바 높이 (몇 채널 라이브 데모인지 표시)
+    const int TITLE_HEIGHT = std::max(24, (int)(BOARD_HEIGHT * 0.04));
+
     // 사이드바 레이아웃 (is_show_fps가 true면 우측 15% 사이드바 사용)
     const int SIDEBAR_WIDTH = appConfig.is_show_fps ? (int)(BOARD_WIDTH * 0.12) : 0;
     const int GRID_WIDTH = BOARD_WIDTH - SIDEBAR_WIDTH;
@@ -731,11 +893,20 @@ DXRT_TRY_CATCH_BEGIN
         grid_rows = (grid_cols > 0) ? (int)ceil((double)n / grid_cols) : 1;
     }
     int divWidth  = GRID_WIDTH  / grid_cols;
-    int divHeight = BOARD_HEIGHT / grid_rows;
+    int divHeight = (BOARD_HEIGHT - TITLE_HEIGHT) / grid_rows;
     if(appConfig.is_expand_mode && appConfig.video_sources.size()!=33 && appConfig.video_sources.size()!=73 && appConfig.video_sources.size()!= 61 && appConfig.video_sources.size()!=41) {
         appConfig.is_expand_mode = false;
     }
-    cv::Mat outFrame = cv::Mat(cv::Size(BOARD_WIDTH, BOARD_HEIGHT), CV_8UC3, cv::Scalar(0, 0, 0));
+
+    // 스트림 셀 간 구분선 두께(px). 각 셀을 GAP만큼 줄이고 GAP/2 만큼 이동시켜
+    // 인접 셀 사이가 회색 배경(아래 outFrame 초기색)으로 노출되도록 함.
+    // 매 프레임 그리지 않으므로 런타임 비용 0.
+    const int SEPARATOR_GAP = std::max(2, BOARD_HEIGHT / 360);
+    const int CELL_OFFSET   = SEPARATOR_GAP / 2;
+    const cv::Scalar SEPARATOR_COLOR(0, 0, 0);
+
+    cv::Mat outFrame = cv::Mat(cv::Size(BOARD_WIDTH, BOARD_HEIGHT), CV_8UC3, SEPARATOR_COLOR);
+    // 사이드바 영역은 사이드바 자체가 매 프레임 채우므로 그대로 둠.
     auto io = dxrt::InferenceOption();
     io.useORT = false;
     auto ie = std::make_shared<dxrt::InferenceEngine>(appConfig.model_path, io);
@@ -750,6 +921,56 @@ DXRT_TRY_CATCH_BEGIN
     std::vector<std::shared_ptr<ObjectDetection>> apps;
     uint64_t allFrameCount = 0;  // 64비트로 변경하여 오버플로우 방지
     bool calcFps = false;
+
+    // ---- 카메라 강조 레이아웃 (is_expand_mode와 별개) ----
+    // "camera" 입력이 있으면 그 중 첫 번째를 가운데 영역에 확장 배치하고
+    // 노란 테두리 + LIVE 배지를 표시. 모든 카메라 입력에는 노란 테두리/LIVE 적용.
+    const int CAMERA_BORDER       = std::max(4, BOARD_HEIGHT / 240);  // 노란 테두리 두께
+    const cv::Scalar CAMERA_COLOR(0, 255, 255);                        // BGR Yellow
+
+    int cameraExpandIdx = -1;
+    int cameraScale = 1;
+    int cameraOriginCol = 0, cameraOriginRow = 0;
+    std::vector<bool> cameraReservedCell(grid_cols * grid_rows, false);
+    if(!appConfig.is_expand_mode)
+    {
+        for(int i = 0; i < (int)appConfig.video_sources.size(); i++)
+        {
+            const std::string& srcType = appConfig.video_sources[i].second;
+            if(srcType == "camera"
+               || srcType == "camera_image"
+               || srcType == "camera_video")
+            {
+                cameraExpandIdx = i;
+                break;
+            }
+        }
+        if(cameraExpandIdx >= 0)
+        {
+            // 카메라 셀이 전체 그리드 면적의 20% 를 넘지 않도록 결정
+            //   scale ≤ floor( sqrt(0.20 × cols × rows) )
+            // 예) 5x5→2(16%), 8x8→3(14%), 10x10→4(16%), 16x16→7(19%),
+            //     30x30→13(18%), 100x100→44(19%), 4x4→1(확장 없음)
+            cameraScale = (int)std::floor(std::sqrt(0.20 * (double)grid_cols * grid_rows));
+            if(cameraScale < 1) cameraScale = 1;
+
+            int totalCells   = grid_cols * grid_rows;
+            int othersCount  = (int)appConfig.video_sources.size() - 1;
+            // 다른 스트림이 들어갈 셀이 부족하면 점진적으로 축소
+            while(cameraScale > 1
+                  && othersCount + cameraScale * cameraScale > totalCells)
+            {
+                cameraScale--;
+            }
+
+            cameraOriginCol = (grid_cols - cameraScale) / 2;
+            cameraOriginRow = (grid_rows - cameraScale) / 2;
+            for(int r = 0; r < cameraScale; r++)
+                for(int c = 0; c < cameraScale; c++)
+                    cameraReservedCell[(cameraOriginRow + r) * grid_cols
+                                        + (cameraOriginCol + c)] = true;
+        }
+    }
     
     if(appConfig.is_expand_mode)
     {
@@ -810,14 +1031,20 @@ DXRT_TRY_CATCH_BEGIN
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
                         ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                        divWidth*Window_scale, divHeight*Window_scale, divWidth*(position_index%grid_cols), divHeight*(position_index/grid_cols), appConfig.pre_saved_frame_count[i]
+                        divWidth*Window_scale - SEPARATOR_GAP, divHeight*Window_scale - SEPARATOR_GAP,
+                        divWidth*(position_index%grid_cols) + CELL_OFFSET,
+                        TITLE_HEIGHT + divHeight*(position_index/grid_cols) + CELL_OFFSET,
+                        appConfig.pre_saved_frame_count[i]
                     ) 
                 );
 	   } else {
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
                         ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                        divWidth, divHeight, divWidth*(position_index%grid_cols), divHeight*(position_index/grid_cols), appConfig.pre_saved_frame_count[i]
+                        divWidth - SEPARATOR_GAP, divHeight - SEPARATOR_GAP,
+                        divWidth*(position_index%grid_cols) + CELL_OFFSET,
+                        TITLE_HEIGHT + divHeight*(position_index/grid_cols) + CELL_OFFSET,
+                        appConfig.pre_saved_frame_count[i]
                     ) 
                 );
 	    }
@@ -826,23 +1053,87 @@ DXRT_TRY_CATCH_BEGIN
         }
     }else
     {
-        for(int i=0;i<(int)appConfig.video_sources.size(); i++)
+        // 일반 레이아웃 (카메라 강조 포함)
+        auto cellRectFor = [&](int gridIdx, bool isCameraExpanded) {
+            int cols = isCameraExpanded ? cameraScale : 1;
+            int rows = isCameraExpanded ? cameraScale : 1;
+            int col  = isCameraExpanded ? cameraOriginCol : (gridIdx % grid_cols);
+            int row  = isCameraExpanded ? cameraOriginRow : (gridIdx / grid_cols);
+            cv::Rect r;
+            r.x = divWidth  * col + CELL_OFFSET;
+            r.y = TITLE_HEIGHT + divHeight * row + CELL_OFFSET;
+            r.width  = divWidth  * cols - SEPARATOR_GAP;
+            r.height = divHeight * rows - SEPARATOR_GAP;
+            return r;
+        };
+
+        // 일반 입력에 사용할 다음 빈 셀 인덱스
+        int nextCellIdx = 0;
+        auto advanceToFreeCell = [&]() {
+            while(nextCellIdx < grid_cols * grid_rows
+                  && cameraReservedCell[nextCellIdx])
+                nextCellIdx++;
+        };
+
+        for(int i = 0; i < (int)appConfig.video_sources.size(); i++)
         {
+            const std::string& srcType  = appConfig.video_sources[i].second;
+            const bool isCamera         = (srcType == "camera"
+                                           || srcType == "camera_image"
+                                           || srcType == "camera_video");
+            const bool isCameraExpanded = (i == cameraExpandIdx);
+
+            cv::Rect cell;
+            if(isCameraExpanded)
+            {
+                cell = cellRectFor(0, true);
+            }
+            else
+            {
+                advanceToFreeCell();
+                if(nextCellIdx >= grid_cols * grid_rows) break;
+                cell = cellRectFor(nextCellIdx, false);
+                nextCellIdx++;
+            }
+
+            // 카메라 입력은 노란 테두리 폭만큼 안쪽으로 더 inset
+            int border = isCamera ? CAMERA_BORDER : 0;
+            int destW = std::max(1, cell.width  - 2 * border);
+            int destH = std::max(1, cell.height - 2 * border);
+            int posX  = cell.x + border;
+            int posY  = cell.y + border;
+
+            // 노란 테두리: outFrame 위에 셀 영역 전체를 노랑으로 1회 채움
+            // (스트림 ROI는 안쪽에 copy 되므로 가장자리만 노랑이 남음)
+            if(isCamera)
+            {
+                cv::rectangle(outFrame, cell, CAMERA_COLOR, cv::FILLED);
+            }
+
             apps.emplace_back(
                 std::make_shared<ObjectDetection>(
                     ie, appConfig.video_sources[i], i, yoloParam.width, yoloParam.height,
-                    divWidth, divHeight, divWidth*(i%grid_cols), divHeight*(i/grid_cols), appConfig.pre_saved_frame_count[i]
+                    destW, destH, posX, posY,
+                    appConfig.pre_saved_frame_count[i]
                 ) 
             );
+            if(isCamera) apps.back()->SetLive(true);
             std::cout << *apps.back() << std::endl;
         }
         if(appConfig.is_fill_blank && !appConfig.is_expand_mode)
         {
-            for(int i=appConfig.video_sources.size();i<grid_cols*grid_rows;i++)
+            for(int i = (int)appConfig.video_sources.size();
+                i < grid_cols * grid_rows; i++)
             {
+                advanceToFreeCell();
+                if(nextCellIdx >= grid_cols * grid_rows) break;
+                cv::Rect cell = cellRectFor(nextCellIdx, false);
+                nextCellIdx++;
                 apps.emplace_back(
                     std::make_shared<ObjectDetection>(
-                    ie, i, divWidth, divHeight, divWidth*(i%grid_cols), divHeight*(i/grid_cols)
+                        ie, i,
+                        cell.width, cell.height,
+                        cell.x, cell.y
                     )
                 );
             }
@@ -897,6 +1188,9 @@ DXRT_TRY_CATCH_BEGIN
     std::deque<std::pair<std::chrono::time_point<std::chrono::high_resolution_clock>, uint64_t>> timestampedCounts;
     bool calcStarted = false;
     std::vector<uint64_t> lastProcessedCounts;
+
+    // CPU/NPU 시스템 모니터 표시 토글 ('m' 키). 기본 off.
+    bool showSysStats = false;
 
     while(true)
     {
@@ -1018,8 +1312,12 @@ DXRT_TRY_CATCH_BEGIN
                           resultFps, calcFps,
                           appConfig.model_name,
                           cpuLoad,
+                          showSysStats,
                           appConfig.sidebar_font_scale);
         }
+        renderTitleBar(outFrame, 0, GRID_WIDTH, TITLE_HEIGHT,
+                       (int)appConfig.video_sources.size(),
+                       appConfig.num_devices);
         sl.frameNumber = std::min(allFrameCount, (uint64_t)UINT_MAX);  // 오버플로우 방지
         sl.runningTime = duration;
         if (loggingVersion)
@@ -1053,6 +1351,10 @@ DXRT_TRY_CATCH_BEGIN
             {
                 app->Toggle();
             }
+        }
+        else if(key == 0x6D) // 'm' : CPU LOAD / NPU TEMP 표시 토글
+        {
+            showSysStats = !showSysStats;
         }
         
     }

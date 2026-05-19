@@ -190,6 +190,8 @@ public:
                     _video.open(stoi(_srcPath));
 #endif
                 }
+                _video.set(cv::CAP_PROP_FRAME_WIDTH, _cam_width);
+                _video.set(cv::CAP_PROP_FRAME_HEIGHT, _cam_height);
                 _video.set(cv::CAP_PROP_FPS, _cam_fps);
                 if(!_video.isOpened())
                 {

@@ -40,6 +40,8 @@ public:
     int Channel();
     std::string &Name();
     void Toggle();
+    void SetLive(bool v) { _isLive = v; }
+    bool IsLive() const { return _isLive; }
     void PostProc(std::vector<std::shared_ptr<dxrt::Tensor>>&);
     dxdemo::common::DetectObject GetScalingBBox(std::vector<BoundingBox>& bboxes);
     friend std::ostream& operator<<(std::ostream&, const ObjectDetection&);
@@ -72,6 +74,7 @@ private:
     bool _offline;
     bool _toggleDrawing = true;
     bool _isPause = false;
+    bool _isLive = false;
     std::pair<std::string, std::string> _videoSrc;
     cv::VideoCapture _cap;
     std::vector<cv::Mat> _dest;
