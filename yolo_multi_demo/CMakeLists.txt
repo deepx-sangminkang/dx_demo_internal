@@ -50,6 +50,12 @@ else()
     set(HAVE_OPENCV_FREETYPE TRUE)
   endif()
 endif()
+if(NOT HAVE_OPENCV_FREETYPE)
+  find_package(Freetype)
+  if(Freetype_FOUND)
+    set(HAVE_FREETYPE_DIRECT TRUE)
+  endif()
+endif()
 
 set(DEMO_UTILS_DIR ${CMAKE_SOURCE_DIR}/src/demo_utils)
 set(DEMO_UTILS_SRC
@@ -83,6 +89,10 @@ target_link_libraries(yolo_multi_demo ${link_libs} ${STD_FS_LIB})
 
 if(HAVE_OPENCV_FREETYPE)
   target_compile_definitions(yolo_multi_demo PRIVATE HAVE_OPENCV_FREETYPE)
+endif()
+if(HAVE_FREETYPE_DIRECT)
+  target_compile_definitions(yolo_multi_demo PRIVATE HAVE_FREETYPE_DIRECT)
+  target_link_libraries(yolo_multi_demo Freetype::Freetype)
 endif()
 
 install(TARGETS yolo_multi_demo DESTINATION bin)
