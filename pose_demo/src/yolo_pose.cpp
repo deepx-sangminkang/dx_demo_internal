@@ -31,6 +31,37 @@ YoloParam yoloParams[] = {
     yolov5s6_pose_640, yolov5_pose_640_ppu
 };
 
+// OpenCV's Qt highgui draws frames 1:1 and only shrinks them to fit the window,
+// so a plain fullscreen window just centers a small frame in a big black screen.
+// Detect the screen size (probe with oversized images, read back the fitted rect)
+// once the window is fullscreen, then upscale each frame to fill it.
+static cv::Size detectScreenSize(const std::string &win)
+{
+    cv::imshow(win, cv::Mat::zeros(3000, 6000, CV_8UC3)); cv::waitKey(1);
+    int w = cv::getWindowImageRect(win).width;
+    cv::imshow(win, cv::Mat::zeros(6000, 3000, CV_8UC3)); cv::waitKey(1);
+    int h = cv::getWindowImageRect(win).height;
+    return cv::Size(w, h);
+}
+
+// imshow scaled to fill the screen while keeping aspect ratio (no distortion).
+static void imshowFit(const std::string &win, const cv::Mat &frame, cv::Size screen)
+{
+    if (screen.width <= 0 || screen.height <= 0) { cv::imshow(win, frame); return; }
+    double s = std::min((double)screen.width / frame.cols, (double)screen.height / frame.rows);
+    cv::Mat scaled;
+    cv::resize(frame, scaled, cv::Size(), s, s);
+    cv::imshow(win, scaled);
+}
+
+// True once the window's close (X) button has been clicked. getWindowProperty
+// throws on a destroyed window, so guard it.
+static bool windowClosed(const std::string &win)
+{
+    try { return cv::getWindowProperty(win, cv::WND_PROP_VISIBLE) < 1; }
+    catch (const cv::Exception&) { return true; }
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////////////
 struct PoseEstimationArgs {
     std::vector<std::vector<BoundingBox>> pose_results;
@@ -52,7 +83,8 @@ DXRT_TRY_CATCH_BEGIN
     bool fps_only = false;
     int target_fps = 0;
     int frame_skip = -1;
-    
+    bool fullscreen = false;
+
     auto frame_rate_end_time = std::chrono::high_resolution_clock::now();
     
     auto objectColors = dxdemo::common::color_table;
@@ -69,8 +101,9 @@ DXRT_TRY_CATCH_BEGIN
     ("camera_path", "use camera input (provide camera path)", cxxopts::value<std::string>(cameraPath)->default_value("/dev/video0"))
     ("l, loop", "loop video file, if not set, will exit when video ends", cxxopts::value<bool>(loop)->default_value("false"))
     ("fps_only", "will not visualize, only show fps", cxxopts::value<bool>(fps_only)->default_value("false"))
-    ("target_fps", "Adjusts FPS by skipping frames or sleeping if the video is faster or slower than the target FPS", 
+    ("target_fps", "Adjusts FPS by skipping frames or sleeping if the video is faster or slower than the target FPS",
                      cxxopts::value<int>(target_fps)->default_value("0"))
+    ("f, fullscreen", "show display window in fullscreen mode", cxxopts::value<bool>(fullscreen)->default_value("false"))
     ("h, help", "print usage")
     ;
     auto cmd = options.parse(argc, argv);
@@ -150,9 +183,15 @@ DXRT_TRY_CATCH_BEGIN
         if(fps_only) {
             printf("Waiting for inference to complete...\n");
         }
+        cv::Size screenSize;
         if(visualize && !fps_only) {
             cv::namedWindow("Result", cv::WINDOW_NORMAL);
-            cv::resizeWindow("Result", 960, 540);
+            if(fullscreen) {
+                cv::setWindowProperty("Result", cv::WND_PROP_FULLSCREEN, cv::WINDOW_FULLSCREEN);
+                screenSize = detectScreenSize("Result");
+            }
+            else
+                cv::resizeWindow("Result", 960, 540);
         }
         while (!app_quit) {
             if (display_exit == 1) {
@@ -176,8 +215,12 @@ DXRT_TRY_CATCH_BEGIN
                 DisplayBoundingBox(display, pose_estimation_args.pose_results[index], poseCfg.height, poseCfg.width,objectColors, poseCfg.postproc_type, true);
 
                 if(visualize && !fps_only) {
-                    cv::imshow("Result", display);
-                    if(cv::waitKey(1) == 'q') {
+                    if(fullscreen)
+                        imshowFit("Result", display, screenSize);
+                    else
+                        cv::imshow("Result", display);
+                    int key = cv::waitKey(1);
+                    if(key == 'q' || key == 27 || windowClosed("Result")) { // 'q', ESC, or window close (X)
                         display_exit = 1;
                         app_quit = true;
                     }

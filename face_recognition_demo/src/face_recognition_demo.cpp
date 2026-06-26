@@ -20,6 +20,73 @@
 #define FR_THRESHOLD 0.5
 
 static bool g_resultSaveMode = false;
+static bool g_fullscreen = false;
+static int g_cameraIndex = 0;
+static int g_cameraResolution = 0; // 0:default 1:640x480 2:1280x720 3:1920x1080
+static cv::Size g_screenSize;
+
+// Set camera capture resolution by preset. 3-camera demos (Face ID + DDRNet +
+// Mobed) run a low preset to share bus bandwidth; Face Rec only can use 1080p.
+static void apply_camera_resolution(cv::VideoCapture &cap)
+{
+    int w = 0, h = 0;
+    switch (g_cameraResolution)
+    {
+    case 1: w = 640;  h = 480;  break;
+    case 2: w = 1280; h = 720;  break;
+    case 3: w = 1920; h = 1080; break;
+    default: return; // 0: keep camera default, don't override
+    }
+    cap.set(cv::CAP_PROP_FRAME_WIDTH, w);
+    cap.set(cv::CAP_PROP_FRAME_HEIGHT, h);
+}
+
+// OpenCV's Qt highgui draws frames 1:1 and only shrinks them to fit the window,
+// so a plain fullscreen window just centers a small frame in a big black screen.
+// Detect the screen size (probe with oversized images, read back the fitted rect).
+static cv::Size detectScreenSize(const std::string &win)
+{
+    cv::imshow(win, cv::Mat::zeros(3000, 6000, CV_8UC3)); cv::waitKey(1);
+    int w = cv::getWindowImageRect(win).width;
+    cv::imshow(win, cv::Mat::zeros(6000, 3000, CV_8UC3)); cv::waitKey(1);
+    int h = cv::getWindowImageRect(win).height;
+    return cv::Size(w, h);
+}
+
+// Make an existing window fullscreen when -f/--fullscreen is set.
+static void apply_fullscreen(const std::string &win)
+{
+    if (g_fullscreen)
+    {
+        cv::setWindowProperty(win, cv::WND_PROP_FULLSCREEN, cv::WINDOW_FULLSCREEN);
+        g_screenSize = detectScreenSize(win);
+    }
+}
+
+// True once the window's close (X) button has been clicked. getWindowProperty
+// throws on a destroyed window, so guard it.
+static bool windowClosed(const std::string &win)
+{
+    try { return cv::getWindowProperty(win, cv::WND_PROP_VISIBLE) < 1; }
+    catch (const cv::Exception&) { return true; }
+}
+
+// imshow the frame, upscaled to fill the screen (keeping aspect) when fullscreen.
+static void imshow_view(const std::string &win, const cv::Mat &frame)
+{
+    if (g_fullscreen && g_screenSize.width > 0 && g_screenSize.height > 0)
+    {
+        double s = std::min((double)g_screenSize.width / frame.cols,
+                            (double)g_screenSize.height / frame.rows);
+        cv::Mat scaled;
+        cv::resize(frame, scaled, cv::Size(), s, s);
+        cv::imshow(win, scaled);
+    }
+    else
+    {
+        cv::imshow(win, frame);
+    }
+}
 
 static std::vector<std::string> age_classes = {
     "0-3", "14-24", "25-36", "37-48", "4-6", "49-58", "59-100", "7-13"
@@ -140,8 +207,9 @@ void run_image(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, dxrt:
 {
     if(!g_resultSaveMode)
     {
-        cv::namedWindow("view");
+        cv::namedWindow("view", g_fullscreen ? cv::WINDOW_NORMAL : cv::WINDOW_AUTOSIZE);
         cv::moveWindow("view", 0, 0);
+        apply_fullscreen("view");
         cv::namedWindow("gallary");
         cv::moveWindow("gallary", 0, 780);
     }
@@ -224,7 +292,7 @@ void run_image(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, dxrt:
     }
     if(!g_resultSaveMode)
     {
-        cv::imshow("view", view);
+        imshow_view("view", view);
         cv::imshow("gallary", make_gallary_view(gallary));
         key = cv::waitKey(0);
     }
@@ -282,7 +350,7 @@ void run_image2(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, dxrt
     cv::vconcat(view1, log, view);
     if(!g_resultSaveMode)
     {
-        cv::imshow("view", view);
+        imshow_view("view", view);
         key = cv::waitKey(0);
     }
     else
@@ -381,7 +449,7 @@ void run_image3(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, dxrt
     
     if(!g_resultSaveMode)
     {
-        cv::imshow("view", view);
+        imshow_view("view", view);
         key = cv::waitKey(0);
     }
     else
@@ -407,25 +475,24 @@ void run_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, 
     }
 
     auto gallary = get_gallary(dbPath, &detector, ie_fd, ie_fl, ie_fr);
-    std::vector<bool> visited_indices;
-    for (size_t i = 0; i < gallary.size(); i++)
-    {
-        visited_indices.emplace_back(false);
-    }
+    if (dbPath.empty())
+        gallary.clear(); // no DB given: start empty, enroll live with 'a' (id 0,1,2,...)
 
     cv::VideoCapture cap;
     if (cameraInput)
     {
-        cap.open(0);
+        cap.open(g_cameraIndex);
         cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+        apply_camera_resolution(cap);
     }
     else
     {
         cap.open(videoFile);
     }
 
-    cv::namedWindow("view");
+    cv::namedWindow("view", g_fullscreen ? cv::WINDOW_NORMAL : cv::WINDOW_AUTOSIZE);
     cv::moveWindow("view", 0, 0);
+    apply_fullscreen("view");
     cv::namedWindow("gallary");
     cv::moveWindow("gallary", 0, 780);
 
@@ -444,6 +511,12 @@ void run_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, 
         auto fd_tensors = ie_fd->Run(fd_input.data);
         auto fd_result = detector.PostProc(fd_tensors);
 
+        // Reset per frame so an id can match again next frame.
+        std::vector<bool> visited_indices(gallary.size(), false);
+        // Largest face this frame is the enrollment candidate for the 'a' key.
+        cv::Mat enroll_face;
+        double enroll_area = 0;
+
         for (size_t i = 0; i < fd_result.size(); i++)
         {
             auto detected = fd_result[i];
@@ -458,6 +531,9 @@ void run_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, 
             visualize_landmark(view, landmark);
 
             cv::Mat fr_warped = warp(frame, landmark);
+
+            double area = (double)rect.width * rect.height;
+            if (area > enroll_area) { enroll_area = area; enroll_face = fr_warped.clone(); }
 
             auto face_data = run_recognition(ie_fr, fr_warped, 0);
 
@@ -503,18 +579,45 @@ void run_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine *ie_fl, 
             cv::putText(view, caption_str, cv::Point(rect.x + 5, rect.y), cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(0, 0, 0), 2);
         }
 
-        cv::imshow("view", view);
-        cv::imshow("gallary", make_gallary_view(gallary));
+        cv::putText(view, "a: enroll face   d: delete last   ESC: quit",
+                    cv::Point(10, view.rows - 15), cv::FONT_HERSHEY_SIMPLEX, 0.6,
+                    cv::Scalar(0, 255, 255), 2);
+
+        imshow_view("view", view);
+        if (!gallary.empty())
+            cv::imshow("gallary", make_gallary_view(gallary));
 
         int key = cv::waitKey(1);
         if (key > 0)
         {
             std::cout << "Key: " << key << std::endl;
         }
+        if (windowClosed("view")) // window close (X) button
+        {
+            running = false;
+            break;
+        }
         switch (key)
         {
         case 27:
             running = false;
+            break;
+        case 'a':
+        case 'A':
+            // Register the largest face in view as the next id (0,1,2,...).
+            if (!enroll_face.empty())
+            {
+                gallary.emplace_back(run_recognition(ie_fr, enroll_face, 0));
+                std::cout << "[ENROLL] registered id " << gallary.size() - 1 << std::endl;
+            }
+            break;
+        case 'd':
+        case 'D':
+            if (!gallary.empty())
+            {
+                gallary.pop_back();
+                std::cout << "[ENROLL] removed last id (" << gallary.size() << " left)" << std::endl;
+            }
             break;
         }
 
@@ -544,16 +647,18 @@ void run_tracker_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine 
     cv::VideoCapture cap;
     if (cameraInput)
     {
-        cap.open(0);
+        cap.open(g_cameraIndex);
         cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+        apply_camera_resolution(cap);
     }
     else
     {
         cap.open(videoFile);
     }
 
-    cv::namedWindow("view");
+    cv::namedWindow("view", g_fullscreen ? cv::WINDOW_NORMAL : cv::WINDOW_AUTOSIZE);
     cv::moveWindow("view", 0, 0);
+    apply_fullscreen("view");
     cv::namedWindow("gallary");
     cv::moveWindow("gallary", 0, 780);
 
@@ -669,13 +774,18 @@ void run_tracker_video_sync(dxrt::InferenceEngine *ie_fd, dxrt::InferenceEngine 
         //std::cout << "detector result: " << fd_result.size() << " / tracker : " << tracker.T.size() << " / gallary: " << gallary.size() << std::endl;
         std::cout << "tracker.T.size(): " << tracker.T.size() << " / faceidx: " << face_image_idx << " / selected: " << selected << std::endl;
 
-        cv::imshow("view", view);
+        imshow_view("view", view);
         cv::imshow("gallary", make_gallary_view(gallary));
 
         int key = cv::waitKey(1);
         if (key > 0)
         {
             std::cout << "Key: " << key << std::endl;
+        }
+        if (windowClosed("view")) // window close (X) button
+        {
+            running = false;
+            break;
         }
         switch (key)
         {
@@ -726,10 +836,12 @@ const char *usage =
     "  -r,  --right              second image file to compare\n"
     "  -i,  --image              use image file input\n"
     "  -v,  --video              use video file input\n"
-    "  -c,  --camera             use camera input\n"
+    "  -c,  --camera [index]     use camera input (optional device index, default 0)\n"
+    "  -cr, --camera_resolution  camera resolution preset (0:default 1:640x480 2:1280x720 3:1920x1080)\n"
     "  -t,  --tracker            use tracker function\n"
     "  -d,  --detect             include face detection (for dual image test)\n"
     "  -s,  --savemode           save result image (It is not supported in camera or video mode)\n"
+    "  -f,  --fullscreen         show display window in fullscreen mode\n"
     "  -h,  --help               show help\n";
 void help()
 {
@@ -742,7 +854,10 @@ int main(int argc, char *argv[])
     std::string dbPath = "", videoFile = "", imgFile[2] = {""};
     std::string fd_modelPath = "", lm_modelPath = "", fr_modelPath = "", gender_modelPath = "" ;
     bool cameraInput = false, tracking = false;
+    int cameraIndex = 0;
+    int cameraResolution = 0;
     bool withFaceDetection = false, resultSaveMode = false, classifier_gender = false;
+    bool fullscreen = false;
     float frThreshold = FR_THRESHOLD;
     if (argc == 1)
     {
@@ -774,13 +889,35 @@ int main(int argc, char *argv[])
         else if(arg == "-v" || arg == "--video")
                                 videoFile = argv[i++];
         else if(arg == "-c" || arg == "--camera")
-                                cameraInput = true;
+        {
+            cameraInput = true;
+            // Optional numeric device index: -c 2 -> /dev/video2 (ROCK5BP keeps
+            // video0 as HDMI input, so the camera lives on another index).
+            if (i < argc)
+            {
+                std::string next(argv[i]);
+                if (!next.empty() && next.find_first_not_of("0123456789") == std::string::npos)
+                    cameraIndex = std::stoi(argv[i++]);
+            }
+        }
+        else if(arg == "-cr" || arg == "--camera_resolution")
+        {
+            cameraResolution = std::stoi(argv[i++]);
+            if (cameraResolution < 0 || cameraResolution > 3)
+            {
+                std::cout << "Error: --camera_resolution must be 0-3." << std::endl;
+                help();
+                return -1;
+            }
+        }
         else if(arg == "-t" || arg == "--tracker")
                                 tracking = true;
         else if(arg == "-d" || arg == "--detect")
                                 withFaceDetection = true;
         else if(arg == "-s" || arg == "--savemode")
                                 resultSaveMode = true;
+        else if(arg == "-f" || arg == "--fullscreen")
+                                fullscreen = true;
         else if(arg == "-h" || arg == "--help")
                                 help(), exit(0);
         else
@@ -793,6 +930,9 @@ int main(int argc, char *argv[])
         exit(-1);
     }
     g_resultSaveMode = resultSaveMode;
+    g_fullscreen = fullscreen;
+    g_cameraIndex = cameraIndex;
+    g_cameraResolution = cameraResolution;
     dxrt::InferenceEngine ie_fd(fd_modelPath);
     dxrt::InferenceEngine ie_lm(lm_modelPath);
     dxrt::InferenceEngine ie_fr(fr_modelPath);

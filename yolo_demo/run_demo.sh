@@ -50,15 +50,37 @@ if [ -z "$select" ]; then
     echo "Using default: 0"
 fi
 
+read -r -p "Do you want full screen mode? (y/n, default:y): " fs_input
+FS_OPT="-f"
+case "$fs_input" in
+    n|N) FS_OPT="";;
+esac
+
+read -r -p "Use camera for real-time demo? (y/n, default:n): " cam_input
+CAM_OPT=""
+case "$cam_input" in
+    y|Y)
+        read -r -p "Camera device index (default:0, e.g. 1 on ROCK5BP): " cam_idx
+        cam_idx="${cam_idx:-0}"
+        CAM_OPT="-c --camera_path /dev/video${cam_idx}"
+        ;;
+esac
+
 case $select in
-    0) "$BIN" -m "${ASSETS}/models/YoloV7.dxnn"         -p 4  -v "${ASSETS}/videos/snowboard.mp4"    -l --target_fps 30;;
-    1) "$BIN" -m "${ASSETS}/models/YoloV7_PPU.dxnn"     -p 4  -v "${ASSETS}/videos/snowboard.mp4"    -l --target_fps 30;;
-    2) "$BIN" -m "${ASSETS}/models/YoloV8N.dxnn"        -p 5  -v "${ASSETS}/videos/boat.mp4"         -l --target_fps 30;;
-    3) "$BIN" -m "${ASSETS}/models/YOLOV9S.dxnn"        -p 10 -v "${ASSETS}/videos/carrierbag.mp4"   -l --target_fps 30;;
-    4) "$BIN" -m "${ASSETS}/models/YOLOV5S_PPU.dxnn"    -p 11 -v "${ASSETS}/videos/boat.mp4"         -l --target_fps 30;;
-    5) "$BIN" -m "${ASSETS}/models/YOLOV5S_Face-1.dxnn" -p 7  -v "${ASSETS}/videos/dance-group.mov"  -l --target_fps 30;;
-    6) "$BIN" -m "${ASSETS}/models/SCRFD500M_PPU.dxnn"  -p 12 -v "${ASSETS}/videos/dance-group.mov"  -l --target_fps 30;;
+    0) MODEL="YoloV7.dxnn";         PARAM=4;  VIDEO="snowboard.mp4";;
+    1) MODEL="YoloV7_PPU.dxnn";     PARAM=4;  VIDEO="snowboard.mp4";;
+    2) MODEL="YoloV8N.dxnn";        PARAM=5;  VIDEO="boat.mp4";;
+    3) MODEL="YOLOV9S.dxnn";        PARAM=10; VIDEO="carrierbag.mp4";;
+    4) MODEL="YOLOV5S_PPU.dxnn";    PARAM=11; VIDEO="boat.mp4";;
+    5) MODEL="YOLOV5S_Face-1.dxnn"; PARAM=7;  VIDEO="dance-group.mov";;
+    6) MODEL="SCRFD500M_PPU.dxnn";  PARAM=12; VIDEO="dance-group.mov";;
     *) print_colored "Invalid selection: $select" "ERROR"; exit 1;;
 esac
+
+if [ -n "$CAM_OPT" ]; then
+    "$BIN" -m "${ASSETS}/models/${MODEL}" -p "$PARAM" $CAM_OPT $FS_OPT
+else
+    "$BIN" -m "${ASSETS}/models/${MODEL}" -p "$PARAM" -v "${ASSETS}/videos/${VIDEO}" -l --target_fps 30 $FS_OPT
+fi
 
 popd > /dev/null

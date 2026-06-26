@@ -87,16 +87,15 @@ setup_assets() {
     SETUP_VIDEO_ARGS="--output=${VIDEO_PATH} ${SYMLINK_ARGS}"
 
     print_colored " MODEL_PATH: ${MODEL_PATH}" "INFO"
-    MODEL_FILE="${MODEL_PATH}/DnCNN_25.dxnn"
-    # Check and set up model
-    if [ ! -f "$MODEL_FILE" ] || [ "$FORCE_ARGS" != "" ]; then
+    # Check and set up models (grayscale + color)
+    if [ ! -f "${MODEL_PATH}/DnCNN_25.dxnn" ] || [ ! -f "${MODEL_PATH}/DnCNN_Color_Blind.dxnn" ] || [ "$FORCE_ARGS" != "" ]; then
         if [ $FORCE_REMOVE_MODELS -eq 1 ]; then
             FORCE_ARGS="--force"
         fi
-        print_colored " DnCNN_25.dxnn not found. Running setup_dncnn_model.sh..." "INFO"
+        print_colored " DnCNN models not found. Running setup_dncnn_model.sh..." "INFO"
         ./scripts/setup_dncnn_model.sh --output=${MODEL_PATH} $FORCE_ARGS || { print_colored "Setup model script failed." "ERROR"; exit 1; }
     else
-        print_colored " DnCNN_25.dxnn found. ($MODEL_FILE)" "INFO"
+        print_colored " DnCNN models found. (${MODEL_PATH})" "INFO"
     fi
 
     print_colored "VIDEO_PATH: ${VIDEO_PATH}" "INFO"

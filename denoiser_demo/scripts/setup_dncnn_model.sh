@@ -4,7 +4,8 @@ SCRIPT_DIR=$(realpath "$(dirname "$0")")
 source "${SCRIPT_DIR}/color_env.sh"
 source "${SCRIPT_DIR}/common_util.sh"
 
-MODEL_URL="https://sdk.deepx.ai/modelzoo/dxnn/2_2_0/DnCNN_25.dxnn"
+MODEL_BASE_URL="https://sdk.deepx.ai/modelzoo/dxnn/2_3_0"
+MODELS=("DnCNN_25.dxnn" "DnCNN_Color_Blind.dxnn")
 OUTPUT_DIR="${SCRIPT_DIR}/../assets/models"
 FORCE=0
 
@@ -28,18 +29,20 @@ for i in "$@"; do
     shift
 done
 
-FILENAME=$(basename "$MODEL_URL")
-OUTPUT_FILE="${OUTPUT_DIR}/${FILENAME}"
-
-if [ -f "$OUTPUT_FILE" ] && [ "$FORCE" -eq 0 ]; then
-    print_colored "$FILENAME already exists at $OUTPUT_FILE. Skipping download." "INFO"
-    exit 0
-fi
-
 mkdir -p "$OUTPUT_DIR" || { print_colored "Failed to create directory '$OUTPUT_DIR'." "ERROR"; exit 1; }
 
-print_colored "Downloading $FILENAME from $MODEL_URL ..." "INFO"
-curl -L -o "$OUTPUT_FILE" "$MODEL_URL" || { rm -f "$OUTPUT_FILE"; print_colored "Download failed." "ERROR"; exit 1; }
-print_colored "[OK] $FILENAME downloaded to $OUTPUT_DIR" "INFO"
+for FILENAME in "${MODELS[@]}"; do
+    MODEL_URL="${MODEL_BASE_URL}/${FILENAME}"
+    OUTPUT_FILE="${OUTPUT_DIR}/${FILENAME}"
+
+    if [ -f "$OUTPUT_FILE" ] && [ "$FORCE" -eq 0 ]; then
+        print_colored "$FILENAME already exists at $OUTPUT_FILE. Skipping download." "INFO"
+        continue
+    fi
+
+    print_colored "Downloading $FILENAME from $MODEL_URL ..." "INFO"
+    curl -L -o "$OUTPUT_FILE" "$MODEL_URL" || { rm -f "$OUTPUT_FILE"; print_colored "Download failed." "ERROR"; exit 1; }
+    print_colored "[OK] $FILENAME downloaded to $OUTPUT_DIR" "INFO"
+done
 
 exit 0

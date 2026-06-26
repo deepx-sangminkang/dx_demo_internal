@@ -23,7 +23,7 @@ BIN="${SCRIPT_DIR}/bin/pose_demo"
 print_colored "Press ESC or Q to stop the demo." "INFO"
 
 echo "0: Pose Estimation (YOLOv5Pose-640)"
-echo "1: Pose Estimation With PPU (YOLOv5Pose-640)"
+echo "1: Pose Estimation With PPU (YOLOv5Pose-PPU)"
 
 prompt="Which demo do you want to run? (default:0): "
 printf "%s" "$prompt"
@@ -45,10 +45,32 @@ if [ -z "$select" ]; then
     echo "Using default: 0"
 fi
 
+read -r -p "Do you want full screen mode? (y/n, default:y): " fs_input
+FS_OPT="-f"
+case "$fs_input" in
+    n|N) FS_OPT="";;
+esac
+
+read -r -p "Use camera for real-time demo? (y/n, default:n): " cam_input
+CAM_OPT=""
+case "$cam_input" in
+    y|Y)
+        read -r -p "Camera device index (default:0, e.g. 1 on ROCK5BP): " cam_idx
+        cam_idx="${cam_idx:-0}"
+        CAM_OPT="-c --camera_path /dev/video${cam_idx}"
+        ;;
+esac
+
 case $select in
-    0) "$BIN" -m "${ASSETS}/models/YOLOV5Pose640_1.dxnn" -v "${ASSETS}/videos/dance-solo.mov" -l --target_fps 30;;
-    1) "$BIN" -m "${ASSETS}/models/YOLOV5Pose_PPU.dxnn"  -p 1 -v "${ASSETS}/videos/dance-solo.mov" -l --target_fps 30;;
+    0) MODEL="YOLOV5Pose640_1.dxnn"; PARAM=0;;
+    1) MODEL="YOLOV5Pose_PPU.dxnn";  PARAM=1;;
     *) print_colored "Invalid selection: $select" "ERROR"; exit 1;;
 esac
+
+if [ -n "$CAM_OPT" ]; then
+    "$BIN" -m "${ASSETS}/models/${MODEL}" -p "$PARAM" $CAM_OPT $FS_OPT
+else
+    "$BIN" -m "${ASSETS}/models/${MODEL}" -p "$PARAM" -v "${ASSETS}/videos/dance-solo.mov" -l --target_fps 30 $FS_OPT
+fi
 
 popd > /dev/null

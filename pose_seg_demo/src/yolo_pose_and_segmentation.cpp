@@ -44,15 +44,48 @@ const char* usage =
     "                                0: yolov5s6_pose_640, 1: yolov5_pose_640_ppu (optimized) (default: 0)\n"
     "  -i, --image arg               use image file input\n"
     "  -v, --video arg               use video file input\n"
-    "  -c, --camera                  use camera input\n"
+    "  -c, --camera [index]          use camera input (optional device index, default 0)\n"
+    "  -cr, --camera_resolution      camera resolution preset (0:default 1:640x480 2:1280x720 3:1920x1080)\n"
     "  -l, --loop                    loop video file, if not set, will exit when video ends\n"
     "      --fps_only                will not visualize, only show fps\n"
     "      --target_fps              Adjusts FPS by skipping frames or sleeping if the video is faster or slower than the target FPS\n"
+    "  -f, --fullscreen              show display window in fullscreen mode\n"
     "  -h, --help                    print usage\n";
 
 void help()
 {
     std::cout << usage << std::endl;    
+}
+
+// OpenCV's Qt highgui draws frames 1:1 and only shrinks them to fit the window,
+// so a plain fullscreen window just centers a small frame in a big black screen.
+// Detect the screen size (probe with oversized images, read back the fitted rect)
+// once the window is fullscreen, then upscale each frame to fill it.
+static cv::Size detectScreenSize(const std::string &win)
+{
+    cv::imshow(win, cv::Mat::zeros(3000, 6000, CV_8UC3)); cv::waitKey(1);
+    int w = cv::getWindowImageRect(win).width;
+    cv::imshow(win, cv::Mat::zeros(6000, 3000, CV_8UC3)); cv::waitKey(1);
+    int h = cv::getWindowImageRect(win).height;
+    return cv::Size(w, h);
+}
+
+// imshow scaled to fill the screen while keeping aspect ratio (no distortion).
+static void imshowFit(const std::string &win, const cv::Mat &frame, cv::Size screen)
+{
+    if (screen.width <= 0 || screen.height <= 0) { cv::imshow(win, frame); return; }
+    double s = std::min((double)screen.width / frame.cols, (double)screen.height / frame.rows);
+    cv::Mat scaled;
+    cv::resize(frame, scaled, cv::Size(), s, s);
+    cv::imshow(win, scaled);
+}
+
+// True once the window's close (X) button has been clicked. getWindowProperty
+// throws on a destroyed window, so guard it.
+static bool windowClosed(const std::string &win)
+{
+    try { return cv::getWindowProperty(win, cv::WND_PROP_VISIBLE) < 1; }
+    catch (const cv::Exception&) { return true; }
 }
 
 struct PoseSegmentationArgs {
@@ -76,11 +109,14 @@ DXRT_TRY_CATCH_BEGIN
     int segmentation_model_input_width = 0;
     int segmentation_model_input_height = 0;
     bool cameraInput = false;
+    int cameraIndex = 0;
+    int cameraResolution = 0; // 0:default 1:640x480 2:1280x720 3:1920x1080
     bool visualize = false;
     bool loop = false;
     bool fps_only = false;
     int target_fps = 0;
     int frame_skip = -1;
+    bool fullscreen = false;
 
     auto frame_rate_end_time = std::chrono::high_resolution_clock::now();
 
@@ -105,13 +141,35 @@ DXRT_TRY_CATCH_BEGIN
         else if(arg == "-v" || arg == "--video")
                                 videoFile = argv[i++];
         else if(arg == "-c" || arg == "--camera")
-                                cameraInput = true;
+        {
+            cameraInput = true;
+            // Optional numeric device index: -c 2 -> /dev/video2 (ROCK5BP keeps
+            // video0 as HDMI input, so the camera lives on another index).
+            if (i < argc)
+            {
+                std::string next(argv[i]);
+                if (!next.empty() && next.find_first_not_of("0123456789") == std::string::npos)
+                    cameraIndex = std::stoi(argv[i++]);
+            }
+        }
+        else if(arg == "-cr" || arg == "--camera_resolution")
+        {
+            cameraResolution = std::stoi(argv[i++]);
+            if (cameraResolution < 0 || cameraResolution > 3)
+            {
+                std::cout << "Error: --camera_resolution must be 0-3." << std::endl;
+                help();
+                return -1;
+            }
+        }
         else if(arg == "-l" || arg == "--loop")
                                 loop = true;
         else if(arg == "--fps_only")
                                 fps_only = true;
         else if(arg == "--target_fps")
                                 target_fps = std::stoi(argv[i++]);
+        else if(arg == "-f" || arg == "--fullscreen")
+                                fullscreen = true;
         else if(arg == "-h" || arg == "--help")
                                 help(), exit(0);
     }
@@ -232,9 +290,15 @@ DXRT_TRY_CATCH_BEGIN
         if(fps_only) {
             printf("Waiting for inference to complete...\n");
         }
+        cv::Size screenSize;
         if(visualize && !fps_only) {
             cv::namedWindow("Result", cv::WINDOW_NORMAL);
-            cv::resizeWindow("Result", 960, 540);
+            if(fullscreen) {
+                cv::setWindowProperty("Result", cv::WND_PROP_FULLSCREEN, cv::WINDOW_FULLSCREEN);
+                screenSize = detectScreenSize("Result");
+            }
+            else
+                cv::resizeWindow("Result", 960, 540);
         }
         while (!app_quit) {
             if (display_exit == 1) {
@@ -267,8 +331,12 @@ DXRT_TRY_CATCH_BEGIN
                 // Draw object detection results
                 DisplayBoundingBox(display, od_seg_args.yolopose_results[od_index], odCfg.height, odCfg.width, objectColors, odCfg.postproc_type, true);
                 if(visualize && !fps_only) {
-                    cv::imshow("Result", display);
-                    if(cv::waitKey(1) == 'q') {
+                    if(fullscreen)
+                        imshowFit("Result", display, screenSize);
+                    else
+                        cv::imshow("Result", display);
+                    int key = cv::waitKey(1);
+                    if(key == 'q' || key == 27 || windowClosed("Result")) { // 'q', ESC, or window close (X)
                         display_exit = 1;
                         app_quit = true;
                     }
@@ -366,10 +434,19 @@ DXRT_TRY_CATCH_BEGIN
         if(cameraInput)
         {
 #if _WIN32
-            cap.open(0);
+            cap.open(cameraIndex);
 #elif __linux__
-            cap.open(0, cv::CAP_V4L2);
+            cap.open(cameraIndex, cv::CAP_V4L2);
 #endif
+            // Resolution preset. 3-camera demos (Face ID + DDRNet + Mobed) use a
+            // low preset to share bus bandwidth; single demo can use 1080p.
+            switch (cameraResolution)
+            {
+            case 1: cap.set(cv::CAP_PROP_FRAME_WIDTH, 640);  cap.set(cv::CAP_PROP_FRAME_HEIGHT, 480);  break;
+            case 2: cap.set(cv::CAP_PROP_FRAME_WIDTH, 1280); cap.set(cv::CAP_PROP_FRAME_HEIGHT, 720);  break;
+            case 3: cap.set(cv::CAP_PROP_FRAME_WIDTH, 1920); cap.set(cv::CAP_PROP_FRAME_HEIGHT, 1080); break;
+            default: break; // 0: keep camera default
+            }
             camera_frame_width = (int)cap.get(cv::CAP_PROP_FRAME_WIDTH);
             camera_frame_height = (int)cap.get(cv::CAP_PROP_FRAME_HEIGHT);
             if(!cap.isOpened())
