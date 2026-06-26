@@ -29,10 +29,12 @@ prompt="Which demo do you want to run? (default:0): "
 printf "%s" "$prompt"
 
 for ((i=20; i>0; i--)); do
-    read -t 0.1 -n 1 input 2>/dev/null
-    if [ $? -eq 0 ]; then
-        read -r rest_input
-        select="$input$rest_input"
+    if read -t 0.1 -n 1 input 2>/dev/null; then
+        # Enter alone -> empty input -> use default (no second prompt)
+        if [ -n "$input" ]; then
+            read -r rest_input
+            select="$input$rest_input"
+        fi
         break
     fi
     printf "\r%s(%ds) \033[K" "$prompt" "$i"
